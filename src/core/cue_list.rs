@@ -22,6 +22,7 @@ thread_local! {
     static CONTROL_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -1715,6 +1716,148 @@ impl CueList {
             }
         }
         commands
+    }
+
+    /// Spult eine laufende Gruppe an `position` (Active-Cues-Scrubber).
+    ///
+    /// * **Sequential/Shuffle:** `position` zählt im aktuellen Durchgang. Das
+    ///   Kind, in dessen Zeitfenster (Pre-Wait + Laufzeit + Post-Wait) die
+    ///   Position fällt, wird gestartet bzw. gespult; Kinder davor gelten als
+    ///   fertig, Kinder danach wieder als Standby.
+    /// * **Timeline:** alle Kinder springen auf `position − Pre-Wait`.
+    ///
+    /// `runtimes`: Laufzeit (ohne Waits) je Cue-ID, soweit bekannt – fehlt
+    /// ein Eintrag, ist das Kind „offen" (z. B. HTML bleibt bis GO) und nimmt
+    /// alles ab seinem Start auf. Verschachtelte Gruppen spulen rekursiv mit.
+    pub fn seek_group(
+        &mut self,
+        group_id: Uuid,
+        position: Duration,
+        runtimes: &HashMap<Uuid, Duration>,
+    ) -> Vec<EngineCommand> {
+        let mut commands = Vec::new();
+        let running = self
+            .find_cue(group_id)
+            .is_some_and(|g| g.cue_type == CueType::Group && g.status.is_active());
+        if running {
+            self.seek_into(group_id, position, runtimes, &mut commands);
+        }
+        commands
+    }
+
+    fn seek_into(
+        &mut self,
+        id: Uuid,
+        position: Duration,
+        runtimes: &HashMap<Uuid, Duration>,
+        commands: &mut Vec<EngineCommand>,
+    ) {
+        let Some(cue) = self.find_cue(id) else {
+            return;
+        };
+        if cue.cue_type != CueType::Group {
+            if cue.status.is_active() {
+                commands.push(EngineCommand::Seek {
+                    cue_id: id,
+                    position,
+                });
+            }
+            return;
+        }
+        // (id, pre_wait, post_wait, aktiv) der gearmten Kinder in Spielreihenfolge.
+        let info = |c: &Cue| (c.id, c.pre_wait, c.post_wait, c.status.is_active());
+        let mode = cue.group_mode;
+        let kids: Vec<(Uuid, Duration, Duration, bool)> = match mode {
+            GroupMode::Timeline => cue
+                .children
+                .iter()
+                .filter(|c| c.is_armed)
+                .map(info)
+                .collect(),
+            GroupMode::Sequential | GroupMode::Shuffle => {
+                let order: Vec<Uuid> = if cue.group_play_order.is_empty() {
+                    cue.children.iter().map(|c| c.id).collect()
+                } else {
+                    cue.group_play_order.clone()
+                };
+                order
+                    .iter()
+                    .filter_map(|oid| cue.children.iter().find(|c| c.id == *oid))
+                    .filter(|c| c.is_armed)
+                    .map(info)
+                    .collect()
+            }
+        };
+        match mode {
+            GroupMode::Timeline => {
+                for (child, pre, _, active) in kids {
+                    if active && position >= pre {
+                        self.seek_into(child, position - pre, runtimes, commands);
+                    }
+                }
+            }
+            GroupMode::Sequential | GroupMode::Shuffle => {
+                // Zielkind: in wessen Fenster fällt die Position?
+                let mut start = Duration::ZERO;
+                let mut target = None;
+                for (index, (child, pre, post, _)) in kids.iter().enumerate() {
+                    let Some(run) = runtimes.get(child) else {
+                        target = Some(index); // offenes Ende: nimmt den Rest auf
+                        break;
+                    };
+                    let span = *pre + *run + *post;
+                    if position < start + span || index + 1 == kids.len() {
+                        target = Some(index);
+                        break;
+                    }
+                    start += span;
+                }
+                let Some(target) = target else {
+                    return;
+                };
+                let (child, pre, _, active) = kids[target];
+                let within = position.saturating_sub(start).saturating_sub(pre);
+                if active {
+                    self.seek_into(child, within, runtimes, commands);
+                    return;
+                }
+                // Anderes Kind: laufendes beenden, davor = fertig, ab Ziel = Standby.
+                let Some(group) = self.find_cue_mut(id) else {
+                    return;
+                };
+                if group.status == CueStatus::Paused {
+                    let _ = group.transition_status(CueStatus::Playing);
+                }
+                for (index, (kid, _, _, _)) in kids.iter().enumerate() {
+                    let Some(c) = group.children.iter_mut().find(|c| c.id == *kid) else {
+                        continue;
+                    };
+                    if c.status.is_active() {
+                        for grandchild in &mut c.children {
+                            grandchild.stop_running_collect(commands);
+                        }
+                        commands.push(EngineCommand::Stop { cue_id: c.id });
+                        if index < target {
+                            // Wie „Skip": gilt als fertig, das spätere
+                            // `Stopped` der Engine lehnt die State-Machine ab.
+                            if c.status != CueStatus::Playing && c.status != CueStatus::PostWait {
+                                let _ = c.transition_status(CueStatus::Playing);
+                            }
+                            let _ = c.transition_status(CueStatus::Completed);
+                        }
+                    }
+                    if index < target {
+                        if c.status == CueStatus::Standby {
+                            let _ = c.transition_status(CueStatus::Completed);
+                        }
+                    } else {
+                        c.reset_status_recursive();
+                    }
+                }
+                self.group_step(id, commands);
+                self.seek_into(child, within, runtimes, commands);
+            }
+        }
     }
 
     /// Pausiert einen laufenden Cue (`Playing` → `Paused`, rekursiv inkl.

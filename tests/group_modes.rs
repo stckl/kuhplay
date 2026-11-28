@@ -495,3 +495,151 @@ fn drop_places_put_cues_exactly_before_after_or_into() {
         .collect();
     assert_eq!(kids, ["3", "1.0", "1.1", "2"]);
 }
+
+// ---------------------------------------------------------------------------
+// Spulen in Gruppen (Active-Cues-Scrubber)
+// ---------------------------------------------------------------------------
+
+fn secs(s: u64) -> Duration {
+    Duration::from_secs(s)
+}
+
+/// Sequential 10 s + 20 s + 30 s (+ offenes Ende), läuft beim ersten Kind.
+fn running_sequence() -> (CueList, Vec<uuid::Uuid>) {
+    let mut list = CueList::new();
+    list.add(Cue::new_group(
+        "1",
+        "Pause",
+        GroupMode::Sequential,
+        vec![audio("1.1"), audio("1.2"), audio("1.3"), audio("1.4")],
+    ));
+    let _ = list.go().unwrap();
+    let ids = list.cues()[0].children.iter().map(|c| c.id).collect();
+    (list, ids)
+}
+
+fn runtimes(ids: &[uuid::Uuid]) -> std::collections::HashMap<uuid::Uuid, Duration> {
+    // 1.4 ohne Eintrag = offenes Ende („bleibt bis GO").
+    [(ids[0], secs(10)), (ids[1], secs(20)), (ids[2], secs(30))]
+        .into_iter()
+        .collect()
+}
+
+fn seeks(commands: &[EngineCommand]) -> Vec<(uuid::Uuid, Duration)> {
+    commands
+        .iter()
+        .filter_map(|c| match c {
+            EngineCommand::Seek { cue_id, position } => Some((*cue_id, *position)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn seeking_a_sequence_within_the_running_child_only_seeks_it() {
+    let (mut list, ids) = running_sequence();
+    let group = list.cues()[0].id;
+    let commands = list.seek_group(group, secs(4), &runtimes(&ids));
+    assert_eq!(seeks(&commands), vec![(ids[0], secs(4))]);
+    assert!(!commands
+        .iter()
+        .any(|c| matches!(c, EngineCommand::Play { .. } | EngineCommand::Stop { .. })));
+}
+
+#[test]
+fn seeking_a_sequence_forward_jumps_to_the_right_child_and_position() {
+    let (mut list, ids) = running_sequence();
+    let group = list.cues()[0].id;
+    // 35 s = 10 s (1.1) + 20 s (1.2) + 5 s in 1.3.
+    let commands = list.seek_group(group, secs(35), &runtimes(&ids));
+    assert!(commands
+        .iter()
+        .any(|c| matches!(c, EngineCommand::Stop { cue_id } if *cue_id == ids[0])));
+    assert!(commands
+        .iter()
+        .any(|c| matches!(c, EngineCommand::Play { cue_id, .. } if *cue_id == ids[2])));
+    assert_eq!(seeks(&commands), vec![(ids[2], secs(5))]);
+    let kids = &list.cues()[0].children;
+    assert_eq!(kids[0].status, CueStatus::Completed);
+    assert_eq!(kids[1].status, CueStatus::Completed, "übersprungen = fertig");
+    assert_eq!(kids[2].status, CueStatus::Playing);
+    assert_eq!(kids[3].status, CueStatus::Standby);
+}
+
+#[test]
+fn seeking_a_sequence_backward_rearms_the_later_children() {
+    let (mut list, ids) = running_sequence();
+    let group = list.cues()[0].id;
+    let rt = runtimes(&ids);
+    let _ = list.seek_group(group, secs(35), &rt);
+    let commands = list.seek_group(group, secs(12), &rt);
+    assert_eq!(seeks(&commands), vec![(ids[1], secs(2))]);
+    let kids = &list.cues()[0].children;
+    assert_eq!(kids[0].status, CueStatus::Completed);
+    assert_eq!(kids[1].status, CueStatus::Playing);
+    assert_eq!(kids[2].status, CueStatus::Standby, "danach wieder bereit");
+    assert_eq!(kids[3].status, CueStatus::Standby);
+}
+
+#[test]
+fn seeking_past_the_known_part_lands_in_the_open_ended_child() {
+    let (mut list, ids) = running_sequence();
+    let group = list.cues()[0].id;
+    let commands = list.seek_group(group, secs(60), &runtimes(&ids));
+    assert!(commands
+        .iter()
+        .any(|c| matches!(c, EngineCommand::Play { cue_id, .. } if *cue_id == ids[3])));
+    assert_eq!(seeks(&commands), vec![(ids[3], Duration::ZERO)]);
+}
+
+#[test]
+fn seeking_a_timeline_group_seeks_every_child_by_its_pre_wait() {
+    let mut list = CueList::new();
+    list.add(Cue::new_group(
+        "1",
+        "Timeline",
+        GroupMode::Timeline,
+        vec![audio("1.1"), audio("1.2").with_pre_wait(secs(5))],
+    ));
+    let _ = list.go().unwrap();
+    let ids: Vec<_> = list.cues()[0].children.iter().map(|c| c.id).collect();
+    let group = list.cues()[0].id;
+    let rt = [(ids[0], secs(60)), (ids[1], secs(60))].into_iter().collect();
+    let commands = list.seek_group(group, secs(8), &rt);
+    assert_eq!(seeks(&commands), vec![(ids[0], secs(8)), (ids[1], secs(3))]);
+}
+
+#[test]
+fn seeking_into_a_nested_group_seeks_its_children() {
+    let mut list = CueList::new();
+    list.add(Cue::new_group(
+        "1",
+        "Pause",
+        GroupMode::Sequential,
+        vec![
+            audio("1.1"),
+            Cue::new_group(
+                "1.2",
+                "Scheu + Timetable",
+                GroupMode::Timeline,
+                vec![audio("1.2.1"), audio("1.2.2")],
+            ),
+        ],
+    ));
+    let _ = list.go().unwrap();
+    let group = list.cues()[0].id;
+    let first = list.cues()[0].children[0].id;
+    let nested = &list.cues()[0].children[1];
+    let (nested_id, a, b) = (nested.id, nested.children[0].id, nested.children[1].id);
+    let rt = [
+        (first, secs(10)),
+        (nested_id, secs(40)),
+        (a, secs(40)),
+        (b, secs(40)),
+    ]
+    .into_iter()
+    .collect();
+    let commands = list.seek_group(group, secs(25), &rt);
+    assert_eq!(seeks(&commands), vec![(a, secs(15)), (b, secs(15))]);
+    assert_eq!(list.cues()[0].children[1].status, CueStatus::Playing);
+}

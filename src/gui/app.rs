@@ -214,6 +214,10 @@ pub struct ShowApp {
     /// Letzter gesendeter Scrub-Seek pro Cue (Zeitstempel, Fraktion) –
     /// Throttle gegen ffmpeg-Neustart-Spam beim Ziehen im Active-Cues-Balken.
     scrub_last: HashMap<Uuid, (Instant, f32)>,
+    /// Wanduhr laufender Gruppen (pro Durchgang) – Fallback für die
+    /// Zeitanzeige, wenn die Gesamtlaufzeit unbekannt ist (Endlos-Loop,
+    /// Kind ohne Dauer wie „HTML bleibt bis GO").
+    group_clocks: HashMap<Uuid, GroupClock>,
     /// Stage-Manager: alle Video-Stages mit Screen-Mapping & Geometrie.
     pub stages: StageManager,
     /// Screen-Manager: physische Ausgabebereiche („Screens") –
@@ -621,6 +625,7 @@ impl ShowApp {
             prewait_started: HashMap::new(),
             groups_fading_out: HashSet::new(),
             scrub_last: HashMap::new(),
+            group_clocks: HashMap::new(),
             stages,
             screens,
             routes: RouteManager::new(),
@@ -2762,16 +2767,130 @@ impl ShowApp {
         }
     }
 
-    /// Gelaufene Zeit einer laufenden Gruppe (Gesamtlaufzeit − Restzeit);
-    /// `None` für andere Cues oder unbekannte Laufzeit.
+    /// Gelaufene Zeit einer laufenden Gruppe (Gesamtlaufzeit − Restzeit).
+    /// Ist die Laufzeit unbekannt (Endlos-Loop, Kind ohne Dauer), zählt die
+    /// Wanduhr seit Start des aktuellen Durchgangs. `None` für andere Cues.
     pub fn group_elapsed(&self, cue: &Cue) -> Option<Duration> {
         if cue.cue_type != CueType::Group || !cue.status.is_active() {
             return None;
         }
-        Some(
-            self.group_runtime(cue)?
-                .saturating_sub(self.group_remaining(cue)?),
-        )
+        let positional = match cue.group_mode {
+            GroupMode::Sequential | GroupMode::Shuffle => self.sequence_position(cue),
+            GroupMode::Timeline => self
+                .group_runtime(cue)
+                .zip(self.group_remaining(cue))
+                .map(|(total, left)| total.saturating_sub(left)),
+        };
+        positional.or_else(|| self.group_clocks.get(&cue.id).map(GroupClock::elapsed))
+    }
+
+    /// Gearmte Kinder einer Gruppe in Spielreihenfolge (Shuffle: aktuelle Runde).
+    fn armed_in_order(group: &Cue) -> Vec<&Cue> {
+        if group.group_play_order.is_empty() || group.group_mode == GroupMode::Timeline {
+            return group.children.iter().filter(|c| c.is_armed).collect();
+        }
+        group
+            .group_play_order
+            .iter()
+            .filter_map(|id| group.children.iter().find(|c| c.id == *id))
+            .filter(|c| c.is_armed)
+            .collect()
+    }
+
+    /// Länge eines Durchgangs einer Gruppe für Anzeige und Scrubber:
+    /// Sequential/Shuffle = Summe der Kinder (Pre-Wait + Laufzeit + Post-Wait;
+    /// Kinder ohne Dauer zählen 0 und machen das Ende „offen"), Timeline =
+    /// Gesamtlaufzeit. Rückgabe: (Länge, offen).
+    pub fn group_pass_runtime(&self, group: &Cue) -> Option<(Duration, bool)> {
+        match group.group_mode {
+            GroupMode::Timeline => self.group_runtime(group).map(|d| (d, false)),
+            GroupMode::Sequential | GroupMode::Shuffle => {
+                let mut open = false;
+                let total = Self::armed_in_order(group)
+                    .into_iter()
+                    .map(|c| {
+                        let run = self.runtime_of(c);
+                        open |= run.is_none();
+                        c.pre_wait + run.unwrap_or_default() + c.post_wait
+                    })
+                    .sum();
+                Some((total, open))
+            }
+        }
+    }
+
+    /// Position im aktuellen Durchgang einer Sequential/Shuffle-Gruppe:
+    /// Fenster der Kinder davor + Fortschritt im laufenden Kind. `None`,
+    /// wenn gerade kein Kind läuft.
+    fn sequence_position(&self, group: &Cue) -> Option<Duration> {
+        let mut start = Duration::ZERO;
+        for child in Self::armed_in_order(group) {
+            let run = self.runtime_of(child);
+            if child.status.is_active() {
+                let within = match child.status {
+                    CueStatus::PreWait => child
+                        .pre_wait
+                        .saturating_sub(self.pre_wait_remaining(child).unwrap_or(child.pre_wait)),
+                    CueStatus::PostWait => child.pre_wait + run.unwrap_or_default(),
+                    _ if child.cue_type == CueType::Group => {
+                        child.pre_wait + self.group_elapsed(child).unwrap_or_default()
+                    }
+                    _ => child.pre_wait + self.elapsed_of(child).unwrap_or_default(),
+                };
+                return Some(start + within);
+            }
+            start += child.pre_wait + run.unwrap_or_default() + child.post_wait;
+        }
+        None
+    }
+
+    /// Spult eine laufende Gruppe an `position` (im aktuellen Durchgang):
+    /// das passende Kind startet bzw. springt mit (siehe `CueList::seek_group`).
+    pub fn seek_group(&mut self, id: Uuid, position: Duration) {
+        let mut runtimes = HashMap::new();
+        if let Some(group) = self.carts.find_cue_any(id) {
+            let mut stack: Vec<&Cue> = group.children.iter().collect();
+            while let Some(cue) = stack.pop() {
+                stack.extend(cue.children.iter());
+                if let Some(run) = self.runtime_of(cue) {
+                    runtimes.insert(cue.id, run);
+                }
+            }
+        }
+        let commands = self.carts.seek_group(id, position, &runtimes);
+        self.dispatch(commands);
+    }
+
+    /// Hält die Wanduhren laufender Gruppen aktuell (jeden Frame): Start beim
+    /// Aktivwerden, Einfrieren bei Pause, Neustart je Loop-Durchgang.
+    fn sync_group_clocks(&mut self) {
+        fn walk(cues: &[Cue], seen: &mut Vec<(Uuid, bool, u32)>) {
+            for cue in cues {
+                if cue.cue_type == CueType::Group {
+                    if cue.status.is_active() {
+                        let paused = cue.status == CueStatus::Paused;
+                        seen.push((cue.id, paused, cue.group_iterations_done));
+                    }
+                    walk(&cue.children, seen);
+                }
+            }
+        }
+        let mut seen = Vec::new();
+        for index in 0..self.carts.cart_count() {
+            walk(self.carts.cart(index).cues(), &mut seen);
+        }
+        self.group_clocks
+            .retain(|id, _| seen.iter().any(|(s, _, _)| s == id));
+        for (id, paused, iteration) in seen {
+            let clock = self
+                .group_clocks
+                .entry(id)
+                .or_insert_with(|| GroupClock::start(iteration));
+            if clock.iteration != iteration {
+                *clock = GroupClock::start(iteration);
+            }
+            clock.set_paused(paused);
+        }
     }
 
     /// Restzeit einer Gruppe: Timeline = das am längsten laufende Kind,
@@ -4426,6 +4545,7 @@ impl eframe::App for ShowApp {
         }
         self.fire_clock_triggers();
         self.flush_data_edits();
+        self.sync_group_clocks();
         self.fade_out_ending_groups();
         self.preload_standby_video();
         self.poll_remote_commands();
@@ -4554,4 +4674,37 @@ pub struct ExportReport {
     pub copied: usize,
     /// Fehlende Dateien (nicht kopiert, Pfad bleibt).
     pub missing: Vec<String>,
+}
+
+/// Wanduhr einer laufenden Gruppe (aktueller Durchgang, Pausen eingefroren).
+#[derive(Debug, Clone, Copy)]
+struct GroupClock {
+    since: Option<Instant>,
+    banked: Duration,
+    iteration: u32,
+}
+
+impl GroupClock {
+    fn start(iteration: u32) -> Self {
+        Self {
+            since: Some(Instant::now()),
+            banked: Duration::ZERO,
+            iteration,
+        }
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.banked + self.since.map_or(Duration::ZERO, |s| s.elapsed())
+    }
+
+    fn set_paused(&mut self, paused: bool) {
+        match (paused, self.since) {
+            (true, Some(start)) => {
+                self.banked += start.elapsed();
+                self.since = None;
+            }
+            (false, None) => self.since = Some(Instant::now()),
+            _ => {}
+        }
+    }
 }

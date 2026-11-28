@@ -309,6 +309,22 @@ impl CartManager {
         Vec::new()
     }
 
+    /// Spult eine laufende Gruppe (über alle Carts gesucht), siehe
+    /// [`CueList::seek_group`].
+    pub fn seek_group(
+        &mut self,
+        group_id: Uuid,
+        position: std::time::Duration,
+        runtimes: &std::collections::HashMap<Uuid, std::time::Duration>,
+    ) -> Vec<EngineCommand> {
+        for cart in &mut self.carts {
+            if cart.find_cue(group_id).is_some() {
+                return cart.seek_group(group_id, position, runtimes);
+            }
+        }
+        Vec::new()
+    }
+
     /// Stoppt einen einzelnen laufenden Cue (inkl. Kinder) – über alle Carts
     /// gesucht (Remote „Stop Cue" darf auch Cues anderer Carts treffen).
     pub fn stop_running(&mut self, id: Uuid) -> Vec<EngineCommand> {

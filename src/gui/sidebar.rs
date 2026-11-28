@@ -185,6 +185,8 @@ struct ActiveCueRow {
     skippable: bool,
     /// Verschachtelungstiefe (Kind einer laufenden Gruppe = 1, eingerückt).
     depth: usize,
+    /// Gruppe mit offenem Ende (Kind ohne Dauer): gelaufene Zeit statt Countdown.
+    open_end: bool,
 }
 
 /// Gesamtlaufzeit eines laufenden Cues: eingetragene Dauer, sonst die des Mediums.
@@ -271,6 +273,7 @@ fn collect_active_rows(app: &ShowApp, cues: &[Cue], depth: usize, rows: &mut Vec
         } else {
             app.elapsed_of(cue)
         };
+        let pass = group.then(|| app.group_pass_runtime(cue)).flatten();
         let window = (cue.slices.is_empty() && !group)
             .then(|| loop_window(cue.duration, media, cue.loop_mode, elapsed))
             .flatten();
@@ -285,17 +288,23 @@ fn collect_active_rows(app: &ShowApp, cues: &[Cue], depth: usize, rows: &mut Vec
             elapsed: window.map_or(elapsed, |(_, within)| within),
             media,
             total: match window {
-                // Gruppe: Gesamtlaufzeit (Restzeit und Balken für die ganze Gruppe).
-                _ if group => app.group_runtime(cue),
+                // Gruppe: Länge eines Durchgangs (bei Loops zählt `elapsed`
+                // darin und beginnt pro Runde wieder bei 0).
+                _ if group => pass.map(|(d, _)| d).filter(|d| !d.is_zero()),
                 Some((base, _)) => Some(base),
                 None => planned_runtime(cue)
                     .or_else(|| total_runtime(cue.duration, media, cue.loop_mode)),
             },
-            looping: window.is_some() && !group,
+            looping: if group {
+                cue.loop_mode != LoopMode::Once
+            } else {
+                window.is_some()
+            },
             skippable: group
                 && matches!(cue.group_mode, GroupMode::Sequential | GroupMode::Shuffle)
                 && matches!(cue.status, CueStatus::Playing | CueStatus::Paused),
             depth,
+            open_end: pass.is_some_and(|(_, open)| open),
         });
         if cue.cue_type == CueType::Group {
             collect_active_rows(app, &cue.children, depth + 1, rows);
@@ -333,6 +342,7 @@ fn draw_active_cue_row(ui: &mut egui::Ui, app: &mut ShowApp, row: &ActiveCueRow)
         looping,
         skippable,
         depth,
+        open_end,
     } = row;
     let holding = *holding;
     let (id, cue_type, status, duration, elapsed, media, runtime) = (
@@ -463,7 +473,7 @@ fn draw_active_cue_row(ui: &mut egui::Ui, app: &mut ShowApp, row: &ActiveCueRow)
     let text_left = icon_rect.right() + size::SPACE_SMALL;
     let text_right = (right_edge - size::SPACE_SMALL).max(text_left);
     let remaining = match (elapsed, runtime) {
-        (Some(e), Some(t)) if !holding => Some(t.saturating_sub(e)),
+        (Some(e), Some(t)) if !holding && !*open_end => Some(t.saturating_sub(e)),
         _ => None,
     };
     let (big, big_color) = if holding {
@@ -517,7 +527,10 @@ fn draw_active_cue_row(ui: &mut egui::Ui, app: &mut ShowApp, row: &ActiveCueRow)
     big_ui.add(egui::Label::new(big_text).selectable(false).truncate());
     // Spulen („Scrub"): Ziehen/Klick auf der Zeile springt im Medium an
     // die Stelle – Bild und Ton bekommen im selben Engine-Command den Seek.
-    let total = if duration > Duration::ZERO {
+    let group = cue_type == CueType::Group;
+    let total = if group {
+        runtime
+    } else if duration > Duration::ZERO {
         Some(duration)
     } else {
         media
@@ -533,7 +546,12 @@ fn draw_active_cue_row(ui: &mut egui::Ui, app: &mut ShowApp, row: &ActiveCueRow)
                 // Throttle beim Ziehen (150 ms / 2 %), Klick & Loslassen immer.
                 let force = response.clicked() || response.drag_stopped();
                 if app.scrub_throttle(id, frac, force) {
-                    app.seek_running(id, total.mul_f64(f64::from(frac)));
+                    let position = total.mul_f64(f64::from(frac));
+                    if group {
+                        app.seek_group(id, position);
+                    } else {
+                        app.seek_running(id, position);
+                    }
                 }
             }
         }

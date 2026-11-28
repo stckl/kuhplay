@@ -131,6 +131,10 @@ struct ActivePlayback {
     post_wait_done: bool,
     /// Medien-Dauer aus ffprobe (Video).
     media_duration: Option<Duration>,
+    /// Unit-Position, an die zuletzt gespult wurde (Audio/Video): die Backends
+    /// zählen ihre Position nach einem Seek wieder ab 0, die Unit-Position ist
+    /// also `seek_base + Backend-Position`.
+    seek_base: Duration,
 }
 
 impl ActivePlayback {
@@ -196,6 +200,7 @@ impl ActivePlayback {
     /// Startet eine neue Einheit (Loop/Slice): Position zurücksetzen.
     fn restart_unit(&mut self, now: Duration) {
         self.accumulated = Duration::ZERO;
+        self.seek_base = Duration::ZERO;
         self.started_at = Some(now);
         if let PlaybackKind::SlideShow(state) = &mut self.kind {
             state.index = 0;
@@ -698,11 +703,14 @@ impl RealMediaEngine {
         now: Duration,
     ) -> Duration {
         match &playback.kind {
-            PlaybackKind::Audio => audio
-                .as_ref()
-                .and_then(|a| a.position(cue_id))
-                .unwrap_or_default(),
-            PlaybackKind::Video => video.position(cue_id).unwrap_or_default(),
+            PlaybackKind::Audio => {
+                playback.seek_base
+                    + audio
+                        .as_ref()
+                        .and_then(|a| a.position(cue_id))
+                        .unwrap_or_default()
+            }
+            PlaybackKind::Video => playback.seek_base + video.position(cue_id).unwrap_or_default(),
             _ => playback.wall_elapsed(now),
         }
     }
@@ -1542,6 +1550,7 @@ impl RealMediaEngine {
                         if let Some(audio) = self.audio.as_mut() {
                             audio.seek(cue_id, to);
                         }
+                        playback.seek_base = to;
                     }
                     PlaybackKind::Video => {
                         if let Some(path) = playback.path.clone() {
@@ -1551,6 +1560,7 @@ impl RealMediaEngine {
                                 self.video.pause(cue_id);
                             }
                         }
+                        playback.seek_base = to;
                     }
                     // Wallclock-Kinds: Position direkt setzen.
                     _ => {
@@ -1713,6 +1723,7 @@ impl MediaEngine for RealMediaEngine {
                     post_wait,
                     post_wait_done: false,
                     media_duration,
+                    seek_base: Duration::ZERO,
                 };
                 Self::mark_stage_dirty(&mut self.compositor, &playback);
                 self.active.insert(cue_id, playback);
@@ -1750,6 +1761,7 @@ impl MediaEngine for RealMediaEngine {
                         post_wait,
                         post_wait_done: false,
                         media_duration: None,
+                        seek_base: Duration::ZERO,
                     },
                 );
             }
@@ -1974,30 +1986,67 @@ impl MediaEngine for RealMediaEngine {
                 }
             }
             EngineCommand::Seek { cue_id, position } => {
-                if let Some(playback) = self.active.get(&cue_id) {
-                    let kind = playback.kind.clone();
-                    let path = playback.path.clone();
-                    match &kind {
-                        PlaybackKind::Audio => {
-                            if let Some(audio) = self.audio.as_mut() {
-                                audio.seek(cue_id, position);
-                            }
-                        }
-                        PlaybackKind::Video => {
-                            if let Some(path) = &path {
-                                let _ = self.video.seek(cue_id, path, position);
-                            }
-                            if let Some(audio) = self.audio.as_mut() {
-                                audio.seek(cue_id, position);
-                            }
-                        }
-                        _ => {}
+                let mut jump = None;
+                if let Some(playback) = self.active.get_mut(&cue_id) {
+                    if playback.finished_at.is_some() {
+                        return Ok(());
                     }
-                    let from = Self::position_of(&self.audio, &self.video, playback, cue_id, now);
-                    self.emit(EngineEvent::TimecodeJump {
+                    // Noch nicht gestartet (Pre-Wait / gerade getriggert, z. B.
+                    // Gruppen-Sprung ins nächste Kind): Startposition vormerken,
+                    // der Start beginnt dann dort.
+                    if playback.started_at.is_none() && playback.paused_since.is_none() {
+                        let to = position.min(playback.current_unit());
+                        match &playback.kind {
+                            PlaybackKind::Audio | PlaybackKind::Video => playback.seek_base = to,
+                            _ => playback.accumulated = to,
+                        }
+                        jump = Some((Duration::ZERO, to));
+                    } else {
+                        let from =
+                            Self::position_of(&self.audio, &self.video, playback, cue_id, now);
+                        let to = position.min(playback.current_unit());
+                        // Position im Medium = Unit-Start (Slice/In-Point) + Unit-Position.
+                        let media_at = playback
+                            .plan_offset
+                            .get(playback.plan_index)
+                            .copied()
+                            .unwrap_or_default()
+                            + playback.in_at.unwrap_or(Duration::ZERO)
+                            + to;
+                        match &playback.kind {
+                            PlaybackKind::Audio => {
+                                if let Some(audio) = self.audio.as_mut() {
+                                    audio.seek(cue_id, media_at);
+                                }
+                                playback.seek_base = to;
+                            }
+                            PlaybackKind::Video => {
+                                if let Some(path) = &playback.path {
+                                    let _ = self.video.seek(cue_id, path, media_at);
+                                }
+                                if let Some(audio) = self.audio.as_mut() {
+                                    audio.seek(cue_id, media_at);
+                                }
+                                playback.seek_base = to;
+                            }
+                            // Wallclock-Kinds (HTML5/Diashow/Wait): die Laufzeit-Uhr
+                            // selbst versetzen – sonst endet der Cue (und startet
+                            // der Follow-Cue) weiterhin zur ursprünglichen Zeit.
+                            _ => {
+                                playback.accumulated = to;
+                                if playback.paused_since.is_none() {
+                                    playback.started_at = Some(now);
+                                }
+                            }
+                        }
+                        jump = Some((from, to));
+                    }
+                }
+                if let Some((from, to)) = jump {
+                    self.emit(EngineEvent::TimecodeJump { cue_id, from, to });
+                    self.emit(EngineEvent::Position {
                         cue_id,
-                        from,
-                        to: position,
+                        position: to,
                     });
                 }
             }
@@ -2241,6 +2290,7 @@ impl MediaEngine for RealMediaEngine {
                         post_wait,
                         post_wait_done: false,
                         media_duration: None,
+                        seek_base: Duration::ZERO,
                     },
                 );
             }
@@ -2304,6 +2354,7 @@ impl MediaEngine for RealMediaEngine {
                             post_wait,
                             post_wait_done: false,
                             media_duration: None,
+                            seek_base: Duration::ZERO,
                         };
                         Self::mark_stage_dirty(&mut self.compositor, &playback);
                         self.active.insert(cue_id, playback);
@@ -2735,8 +2786,10 @@ impl MediaEngine for RealMediaEngine {
                     let kind = playback.kind.clone();
                     let path = playback.path.clone();
                     let route = playback.route;
+                    // `seek_base`: vor dem Start vorgemerkter Seek (sonst 0).
                     let offset = playback.plan_offset.first().copied().unwrap_or_default()
-                        + playback.in_at.unwrap_or(Duration::ZERO);
+                        + playback.in_at.unwrap_or(Duration::ZERO)
+                        + playback.seek_base;
                     match &mut playback.kind {
                         PlaybackKind::Audio | PlaybackKind::Video => {
                             match Self::start_media_backend(

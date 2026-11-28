@@ -1365,3 +1365,152 @@ fn new_video_on_the_same_layer_replaces_the_held_frame() {
     assert!(ended.is_some(), "das Standbild muss abgelöst werden");
     assert!(!stage_is_black(&engine));
 }
+
+// ---------------------------------------------------------------------
+// Spulen (Active-Cues-Scrubber) verschiebt das Cue-Ende
+// ---------------------------------------------------------------------
+
+/// Wanduhr-Cue (Wait – gleicher Pfad wie HTML5/Diashow): Spulen ans Ende
+/// lässt den Cue sofort enden, statt bis zur ursprünglichen Zeit zu laufen.
+#[test]
+fn seeking_a_wallclock_cue_to_the_end_finishes_it_early() {
+    let engine = spawn_real_engine();
+    let cue_id = Uuid::new_v4();
+    engine
+        .commands
+        .send(EngineCommand::Wait {
+            cue_id,
+            duration: Duration::from_secs(30),
+            pre_wait: Duration::ZERO,
+            post_wait: Duration::ZERO,
+        })
+        .unwrap();
+    assert!(wait_for_event(
+        &engine.events,
+        |e| matches!(e, EngineEvent::Started { cue_id: id, .. } if *id == cue_id),
+        Duration::from_secs(2),
+    )
+    .is_some());
+    engine
+        .commands
+        .send(EngineCommand::Seek {
+            cue_id,
+            position: Duration::from_millis(29_800),
+        })
+        .unwrap();
+    assert!(
+        wait_for_event(
+            &engine.events,
+            |e| matches!(e, EngineEvent::Finished { cue_id: id } if *id == cue_id),
+            Duration::from_secs(3),
+        )
+        .is_some(),
+        "Seek ans Ende muss den Cue beenden"
+    );
+}
+
+/// Video mit Cue-Dauer: nach dem Seek zählt die Position ab der
+/// Sprungstelle weiter (nicht wieder ab 0) – der Cue endet kurz danach.
+#[test]
+fn seeking_a_video_with_duration_to_the_end_finishes_it_early() {
+    if !ffmpeg_available() {
+        eprintln!("SKIP: ffmpeg not available");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mp4 = dir.path().join("long.mp4");
+    write_test_video(&mp4, 40.0, 160, 90).expect("ffmpeg could not create test video");
+
+    let engine = spawn_real_engine();
+    let cue_id = Uuid::new_v4();
+    engine
+        .commands
+        .send(play_cmd(cue_id, &mp4, Some(Duration::from_secs(30))))
+        .unwrap();
+    assert!(wait_until(
+        || engine.frames.lock().unwrap().contains_key(&cue_id),
+        Duration::from_secs(15),
+    ));
+    engine
+        .commands
+        .send(EngineCommand::Seek {
+            cue_id,
+            position: Duration::from_millis(29_500),
+        })
+        .unwrap();
+    assert!(
+        wait_for_event(
+            &engine.events,
+            |e| matches!(e, EngineEvent::Finished { cue_id: id } if *id == cue_id),
+            Duration::from_secs(8),
+        )
+        .is_some(),
+        "Seek ans Ende muss das Video (mit Dauer) beenden"
+    );
+}
+
+/// Seek direkt nach dem Trigger (noch im Pre-Wait – so springt eine Gruppe
+/// in ein neues Kind): Der Cue startet an der vorgemerkten Stelle.
+#[test]
+fn seek_before_start_is_applied_when_the_cue_starts() {
+    let engine = spawn_real_engine();
+    let cue_id = Uuid::new_v4();
+    engine
+        .commands
+        .send(EngineCommand::Wait {
+            cue_id,
+            duration: Duration::from_secs(30),
+            pre_wait: Duration::from_millis(300),
+            post_wait: Duration::ZERO,
+        })
+        .unwrap();
+    engine
+        .commands
+        .send(EngineCommand::Seek {
+            cue_id,
+            position: Duration::from_millis(29_800),
+        })
+        .unwrap();
+    assert!(
+        wait_for_event(
+            &engine.events,
+            |e| matches!(e, EngineEvent::Finished { cue_id: id } if *id == cue_id),
+            Duration::from_secs(3),
+        )
+        .is_some(),
+        "vorgemerkter Seek muss beim Start greifen"
+    );
+}
+
+#[test]
+fn video_seek_before_start_begins_at_that_position() {
+    if !ffmpeg_available() {
+        eprintln!("SKIP: ffmpeg not available");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mp4 = dir.path().join("long.mp4");
+    write_test_video(&mp4, 40.0, 160, 90).expect("ffmpeg could not create test video");
+    let engine = spawn_real_engine();
+    let cue_id = Uuid::new_v4();
+    engine
+        .commands
+        .send(play_cmd(cue_id, &mp4, Some(Duration::from_secs(30))))
+        .unwrap();
+    engine
+        .commands
+        .send(EngineCommand::Seek {
+            cue_id,
+            position: Duration::from_millis(29_500),
+        })
+        .unwrap();
+    assert!(
+        wait_for_event(
+            &engine.events,
+            |e| matches!(e, EngineEvent::Finished { cue_id: id } if *id == cue_id),
+            Duration::from_secs(10),
+        )
+        .is_some(),
+        "Video muss an der vorgemerkten Stelle starten"
+    );
+}
