@@ -81,6 +81,7 @@ pub mod output_sink;
 pub mod pattern;
 pub mod real_engine;
 pub mod route_renderer;
+pub mod slide_fx;
 pub mod video_backend;
 pub mod waveform;
 pub mod webview_backend;

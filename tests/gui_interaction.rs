@@ -1521,6 +1521,7 @@ fn audition_mode_strips_stage_from_video_commands() {
             loop_slides: false,
             transition: Default::default(),
             default_hold: std::time::Duration::from_secs(3),
+            ken_burns: false,
         },
         stage: Some("Stage 1".to_string()),
         layer: 3,
@@ -3571,4 +3572,44 @@ fn export_with_media_copies_files_and_relinks_paths() {
         Some(&*src_a.join("song.mp3").to_string_lossy())
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Eine mitten im Lauf gespeicherte Show öffnet mit allen Cues in Standby
+/// (sonst stünden Gruppen auf „Playing" und ein GO startete sie nicht).
+#[test]
+fn loading_a_show_saved_mid_run_resets_cue_states() {
+    let mut app = ShowApp::new(kuhplay::engine::spawn_mock_engine());
+    app.carts.active_mut().add(kuhplay::core::Cue::new_group(
+        "1",
+        "Midrun Loop",
+        kuhplay::core::GroupMode::Sequential,
+        vec![kuhplay::core::Cue::new(
+            "1.1",
+            "a",
+            kuhplay::core::CueType::Wait,
+        )],
+    ));
+    {
+        let cues = app.carts.active_mut().cues_mut();
+        let group = cues.iter_mut().find(|c| c.name == "Midrun Loop").unwrap();
+        group.status = kuhplay::core::CueStatus::Playing;
+        group.group_iterations_done = 4;
+        group.children[0].status = kuhplay::core::CueStatus::Playing;
+    }
+    let path = std::env::temp_dir().join(format!("kuhplay-midrun-{}.kuhplay", std::process::id()));
+    app.save_show(&path);
+
+    let mut other = ShowApp::new(kuhplay::engine::spawn_mock_engine());
+    other.load_show(&path).expect("Show laden");
+    let group = other
+        .carts
+        .active()
+        .cues()
+        .iter()
+        .find(|c| c.name == "Midrun Loop")
+        .unwrap();
+    assert_eq!(group.status, kuhplay::core::CueStatus::Standby);
+    assert_eq!(group.group_iterations_done, 0);
+    assert_eq!(group.children[0].status, kuhplay::core::CueStatus::Standby);
+    let _ = std::fs::remove_file(path);
 }

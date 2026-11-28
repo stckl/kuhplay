@@ -94,6 +94,85 @@ struct SlideShowState {
     next_advance_at: Option<Duration>,
     /// Crossfade: (vorheriger Index, Start-Zeitpunkt).
     crossfade: Option<(usize, Duration)>,
+    /// Seit wann das aktuelle bzw. vorherige Dia zu sehen ist (Ken Burns).
+    slide_started: Duration,
+    prev_started: Duration,
+    /// Ausgabefläche der Effekt-Pipeline (Ken Burns / dynamische Übergänge).
+    canvas: (u32, u32),
+}
+
+impl SlideShowState {
+    /// Wechsel auf Dia `next` zum Zeitpunkt `now` (Übergang startet, sofern
+    /// einer eingestellt ist).
+    fn switch_to(&mut self, next: usize, now: Duration) {
+        let prev = self.index;
+        self.index = next;
+        self.prev_started = self.slide_started;
+        self.slide_started = now;
+        if self.show.transition != crate::core::SlideTransition::Cut
+            && !self.show.crossfade.is_zero()
+        {
+            self.crossfade = Some((prev, now));
+        }
+    }
+
+    /// Zeiten nach einer Pause verschieben (Ken Burns und Auto-Advance
+    /// laufen dort weiter, wo sie angehalten wurden).
+    fn shift(&mut self, by: Duration) {
+        self.slide_started += by;
+        self.prev_started += by;
+        if let Some((_, started)) = &mut self.crossfade {
+            *started += by;
+        }
+        if let Some(at) = &mut self.next_advance_at {
+            *at += by;
+        }
+    }
+
+    /// Bild mit Ken Burns / dynamischem Übergang (siehe `slide_fx`).
+    /// `None`: Effekt-Pipeline nicht nötig (statisches Dia).
+    fn render_fx(&mut self, now: Duration) -> Option<Arc<VideoFrame>> {
+        use super::slide_fx::{self, Camera, Layer};
+        let show = &self.show;
+        if !show.ken_burns && !show.transition.is_dynamic() {
+            return None;
+        }
+        let ken_burns = show.ken_burns;
+        let crossfade = show.crossfade;
+        let camera = |index: usize, started: Duration| {
+            if !ken_burns {
+                return Camera::STILL;
+            }
+            let span = (show.hold_at(index) + crossfade).as_secs_f32().max(0.001);
+            slide_fx::ken_burns(index, now.saturating_sub(started).as_secs_f32() / span)
+        };
+        let current = self.frames.get(self.index)?;
+        let cur = Layer::new(current, camera(self.index, self.slide_started));
+        if let Some((prev, started)) = self.crossfade.filter(|_| !crossfade.is_zero()) {
+            let t = now.saturating_sub(started).as_secs_f32() / crossfade.as_secs_f32();
+            if let (true, Some(prev_frame)) = (t < 1.0, self.frames.get(prev)) {
+                let transition = slide_fx::resolve(show.transition, self.index);
+                let old = Layer::new(prev_frame, camera(prev, self.prev_started));
+                return Some(Arc::new(slide_fx::transition_frame(
+                    self.canvas,
+                    transition,
+                    old,
+                    cur,
+                    t,
+                )));
+            }
+            self.crossfade = None;
+        }
+        if !ken_burns {
+            // Statisches Dia ohne Übergang: das vorab dekodierte Bild genügt.
+            return Some(current.clone());
+        }
+        Some(Arc::new(slide_fx::render(
+            self.canvas.0,
+            self.canvas.1,
+            &[cur],
+        )))
+    }
 }
 
 /// Ein laufendes Playback (spiegelt die Mock-Semantik).
@@ -205,6 +284,7 @@ impl ActivePlayback {
         if let PlaybackKind::SlideShow(state) = &mut self.kind {
             state.index = 0;
             state.started_at = now;
+            state.slide_started = now;
             state.crossfade = None;
             state.next_advance_at = if state.show.auto_advance {
                 Some(now + state.show.hold_at(0))
@@ -1397,18 +1477,12 @@ impl RealMediaEngine {
             if now >= at {
                 match state.show.next_index(state.index) {
                     Some(next) => {
-                        let prev = state.index;
-                        state.index = next;
+                        state.switch_to(next, now);
                         state.next_advance_at = if state.show.auto_advance {
                             Some(at + state.show.hold_at(next))
                         } else {
                             None
                         };
-                        if state.show.transition != crate::core::SlideTransition::Cut
-                            && !state.show.crossfade.is_zero()
-                        {
-                            state.crossfade = Some((prev, now));
-                        }
                         let _ = events.send(EngineEvent::SlideChanged {
                             cue_id,
                             index: next,
@@ -1420,6 +1494,11 @@ impl RealMediaEngine {
                     }
                 }
             }
+        }
+        // Ken Burns / dynamische Übergänge: Bild pro Tick neu rechnen.
+        if let Some(frame) = state.render_fx(now) {
+            frames.lock().unwrap().insert(cue_id, frame);
+            return;
         }
         let current = match state.frames.get(state.index) {
             Some(frame) => frame.clone(),
@@ -1793,9 +1872,12 @@ impl MediaEngine for RealMediaEngine {
             }
             EngineCommand::Resume { cue_id } => {
                 if let Some(playback) = self.active.get_mut(&cue_id) {
-                    if playback.paused_since.is_some() {
-                        playback.paused_since = None;
+                    if let Some(since) = playback.paused_since.take() {
                         playback.started_at = Some(now);
+                        // Diashow: Ken Burns / Auto-Advance ab der Pause weiter.
+                        if let PlaybackKind::SlideShow(state) = &mut playback.kind {
+                            state.shift(now.saturating_sub(since));
+                        }
                         match &playback.kind {
                             PlaybackKind::Audio => {
                                 if let Some(audio) = self.audio.as_mut() {
@@ -2323,6 +2405,7 @@ impl MediaEngine for RealMediaEngine {
                 }
                 match self.preload_slideshow(&show) {
                     Ok(frames) => {
+                        let canvas = super::slide_fx::canvas_size(&frames);
                         let playback = ActivePlayback {
                             in_at: None,
                             out_at: None,
@@ -2333,6 +2416,9 @@ impl MediaEngine for RealMediaEngine {
                                 started_at: now,
                                 next_advance_at: None,
                                 crossfade: None,
+                                slide_started: now,
+                                prev_started: now,
+                                canvas,
                             }),
                             path: None,
                             route: None,
@@ -2437,11 +2523,7 @@ impl MediaEngine for RealMediaEngine {
                         };
                         if let Some(next) = target {
                             if next != state.index {
-                                let prev = state.index;
-                                state.index = next;
-                                if !state.show.crossfade.is_zero() {
-                                    state.crossfade = Some((prev, now));
-                                }
+                                state.switch_to(next, now);
                                 // Frame sofort aktualisieren.
                                 if let Some(frame) = state.frames.get(next).cloned() {
                                     self.frames.lock().unwrap().insert(cue_id, frame);
@@ -2831,6 +2913,7 @@ impl MediaEngine for RealMediaEngine {
                         PlaybackKind::SlideShow(state) => {
                             state.index = 0;
                             state.started_at = now;
+                            state.slide_started = now;
                             state.crossfade = None;
                             state.next_advance_at = if state.show.auto_advance {
                                 Some(now + state.show.hold_at(0))

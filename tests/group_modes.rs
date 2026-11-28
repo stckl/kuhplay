@@ -561,7 +561,11 @@ fn seeking_a_sequence_forward_jumps_to_the_right_child_and_position() {
     assert_eq!(seeks(&commands), vec![(ids[2], secs(5))]);
     let kids = &list.cues()[0].children;
     assert_eq!(kids[0].status, CueStatus::Completed);
-    assert_eq!(kids[1].status, CueStatus::Completed, "übersprungen = fertig");
+    assert_eq!(
+        kids[1].status,
+        CueStatus::Completed,
+        "übersprungen = fertig"
+    );
     assert_eq!(kids[2].status, CueStatus::Playing);
     assert_eq!(kids[3].status, CueStatus::Standby);
 }
@@ -604,7 +608,9 @@ fn seeking_a_timeline_group_seeks_every_child_by_its_pre_wait() {
     let _ = list.go().unwrap();
     let ids: Vec<_> = list.cues()[0].children.iter().map(|c| c.id).collect();
     let group = list.cues()[0].id;
-    let rt = [(ids[0], secs(60)), (ids[1], secs(60))].into_iter().collect();
+    let rt = [(ids[0], secs(60)), (ids[1], secs(60))]
+        .into_iter()
+        .collect();
     let commands = list.seek_group(group, secs(8), &rt);
     assert_eq!(seeks(&commands), vec![(ids[0], secs(8)), (ids[1], secs(3))]);
 }

@@ -283,6 +283,11 @@ pub fn draw_slides(ui: &mut egui::Ui, app: &mut ShowApp) {
             }
             ui.end_row();
 
+            theme::field_label(ui, "Ken Burns");
+            ui.checkbox(&mut show.ken_burns, "slow zoom & pan on every slide")
+                .on_hover_text("Langsamer Zoom/Schwenk, die Richtung wechselt von Dia zu Dia");
+            ui.end_row();
+
             theme::field_label(ui, "Auto-Advance");
             ui.checkbox(&mut show.auto_advance, "advance automatically");
             ui.end_row();

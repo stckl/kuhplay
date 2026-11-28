@@ -1514,3 +1514,46 @@ fn video_seek_before_start_begins_at_that_position() {
         "Video muss an der vorgemerkten Stelle starten"
     );
 }
+
+/// Ken Burns + Mix: Das Bild bewegt sich (Frames ändern sich über die Zeit)
+/// und die Diashow läuft mit dynamischen Übergängen bis zum Ende durch.
+#[test]
+fn slideshow_with_ken_burns_and_mix_moves_and_finishes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut slides = Vec::new();
+    for i in 0..3 {
+        let p = dir.path().join(format!("slide{i}.png"));
+        write_half_green_half_red_png(&p, 160, 90);
+        if i == 1 {
+            write_solid_png(&p, 160, 90, [0, 0, 255, 255]);
+        }
+        slides.push(slide(&p, Duration::from_millis(600)));
+    }
+    let mut cmd = slideshow_cmd(Uuid::new_v4(), slides, None, None);
+    let EngineCommand::PlaySlideShow { cue_id, show, .. } = &mut cmd else {
+        unreachable!()
+    };
+    let cue_id = *cue_id;
+    show.ken_burns = true;
+    show.transition = kuhplay::core::SlideTransition::Mix;
+    show.crossfade = Duration::from_millis(200);
+
+    let engine = spawn_real_engine();
+    engine.commands.send(cmd).expect("send slideshow");
+    let frame = || engine.frames.lock().unwrap().get(&cue_id).cloned();
+    assert!(wait_until(|| frame().is_some(), Duration::from_secs(2)));
+    let first = frame().unwrap();
+    std::thread::sleep(Duration::from_millis(250));
+    let later = frame().unwrap();
+    assert_eq!((first.width, first.height), (160, 90));
+    assert_ne!(first.rgba, later.rgba, "Ken Burns muss das Bild bewegen");
+    assert!(
+        wait_for_event(
+            &engine.events,
+            |e| matches!(e, EngineEvent::Finished { cue_id: id } if *id == cue_id),
+            Duration::from_secs(5),
+        )
+        .is_some(),
+        "Diashow muss mit Effekten normal enden"
+    );
+}

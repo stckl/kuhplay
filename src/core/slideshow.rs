@@ -79,13 +79,28 @@ pub enum SlideTransition {
     Cut,
     /// Erst auf Schwarz abblenden, dann das neue Bild einblenden.
     DipToBlack,
+    /// Das neue Dia schiebt das alte nach links aus dem Bild.
+    Push,
+    /// Das neue Dia blendet ein und zoomt dabei auf, das alte zoomt weg.
+    Zoom,
+    /// Weicher Wisch von links nach rechts.
+    Wipe,
+    /// Überblendung über Unschärfe (wird unscharf, dann wieder scharf).
+    Blur,
+    /// Wechselt pro Dia zwischen Push, Zoom, Blur, Wipe und Crossfade.
+    Mix,
 }
 
 impl SlideTransition {
-    pub const ALL: [SlideTransition; 3] = [
+    pub const ALL: [SlideTransition; 8] = [
         SlideTransition::Crossfade,
         SlideTransition::Cut,
         SlideTransition::DipToBlack,
+        SlideTransition::Push,
+        SlideTransition::Zoom,
+        SlideTransition::Wipe,
+        SlideTransition::Blur,
+        SlideTransition::Mix,
     ];
 
     pub fn label(self) -> &'static str {
@@ -93,7 +108,20 @@ impl SlideTransition {
             Self::Crossfade => "Crossfade",
             Self::Cut => "Cut",
             Self::DipToBlack => "Dip to black",
+            Self::Push => "Push",
+            Self::Zoom => "Zoom",
+            Self::Wipe => "Wipe",
+            Self::Blur => "Blur",
+            Self::Mix => "Mix (wechselnd)",
         }
+    }
+
+    /// Braucht die Effekt-Pipeline (Bild pro Frame neu gerechnet)?
+    pub fn is_dynamic(self) -> bool {
+        matches!(
+            self,
+            Self::Push | Self::Zoom | Self::Wipe | Self::Blur | Self::Mix
+        )
     }
 }
 
@@ -117,6 +145,9 @@ pub struct SlideShow {
     /// Standard-Hold-Zeit für neue Dias und Dias mit hold=0 (global einstellbar).
     #[serde(default = "default_hold", with = "crate::core::duration_ms")]
     pub default_hold: Duration,
+    /// Ken Burns: langsamer Zoom/Schwenk auf jedem Dia (Richtung wechselt).
+    #[serde(default)]
+    pub ken_burns: bool,
 }
 
 fn default_hold() -> Duration {
@@ -132,6 +163,7 @@ impl Default for SlideShow {
             loop_slides: false,
             transition: SlideTransition::default(),
             default_hold: default_hold(),
+            ken_burns: false,
         }
     }
 }
@@ -150,6 +182,7 @@ impl SlideShow {
             loop_slides: false,
             transition: SlideTransition::default(),
             default_hold: default_hold(),
+            ken_burns: false,
         };
         show.validate()?;
         Ok(show)

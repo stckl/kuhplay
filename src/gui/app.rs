@@ -3137,6 +3137,14 @@ impl ShowApp {
         let _ = doc.routes.resolve_device_refs(&displays);
         self.show_name = doc.name;
         self.carts = doc.carts;
+        // Laufzustände gehören nicht in die Datei: Eine mitten im Lauf
+        // gespeicherte Show öffnet sonst mit „Playing"-Cues, die nichts
+        // abspielen (und die ein GO nicht mehr startet).
+        for index in 0..self.carts.cart_count() {
+            for cue in self.carts.cart_mut(index).cues_mut() {
+                cue.reset_status_recursive();
+            }
+        }
         // Stages + Screens übernehmen; bei leeren Defaults neu aufbauen.
         self.stages = if doc.stages.is_empty() {
             StageManager::new()
