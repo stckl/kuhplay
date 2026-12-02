@@ -167,7 +167,10 @@ jobs:
         with:
           name: companion-modul
           if-no-files-found: error
-          path: companion/kuhplay/kuhplay-*.tgz
+          # Modul + fertige Steuerseite zum Importieren in Companion.
+          path: |
+            companion/kuhplay/kuhplay-*.tgz
+            companion/kuhplay/seiten/*.companionconfig
 
   draft:
     name: Release-Entwurf
