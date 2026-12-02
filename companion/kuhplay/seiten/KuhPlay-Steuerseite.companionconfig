@@ -1,0 +1,2622 @@
+{
+ "version": 12,
+ "type": "page",
+ "companionBuild": "kuhplay-generator",
+ "page": {
+  "id": "R7rgKcu7OCNnPCNEun399",
+  "name": "KuhPlay",
+  "controls": {
+   "0": {
+    "0": {
+     "type": "button",
+     "style": {
+      "text": "KuhPlay\nOFFLINE",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 12597547,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "Fdjtj8S4x6AYQut6sJIeR",
+       "definitionId": "connected",
+       "connectionId": "kuhplay-conn",
+       "options": {},
+       "style": {
+        "bgcolor": 1333810,
+        "color": 16777215,
+        "text": "KuhPlay\nOK"
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "pH5csyQyloBIZEVb2yf7V",
+          "definitionId": "get_status",
+          "connectionId": "kuhplay-conn",
+          "options": {},
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "1": {
+     "type": "button",
+     "style": {
+      "text": "$(kuhplay:show_name)\n$(kuhplay:active_cart_name)",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 0,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "giDSt7hiShudevXIZ22Vn",
+          "definitionId": "get_status",
+          "connectionId": "kuhplay-conn",
+          "options": {},
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "2": {
+     "type": "button",
+     "style": {
+      "text": "PLAYHEAD\n$(kuhplay:playhead_number) $(kuhplay:playhead_name)\n$(kuhplay:playhead_position)",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 0,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "DWyWF87Ba9NQFASSe2CMo",
+          "definitionId": "get_status",
+          "connectionId": "kuhplay-conn",
+          "options": {},
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "3": {
+     "type": "button",
+     "style": {
+      "text": "NEXT\n$(kuhplay:standby_number)\n$(kuhplay:standby_name)",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 3944960,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "5w0azO6nZa9gPHFUtM6cn",
+       "definitionId": "disconnected",
+       "connectionId": "kuhplay-conn",
+       "options": {},
+       "style": {
+        "bgcolor": 12597547,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "1f7xlZ3yWY0RCKL0cSKRW",
+          "definitionId": "go",
+          "connectionId": "kuhplay-conn",
+          "options": {},
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "4": {
+     "type": "button",
+     "style": {
+      "text": "DANACH\n$(kuhplay:next_number)\n$(kuhplay:next_name)",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 0,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "AUEe3XG4PfXIQ02gOcJlK",
+          "definitionId": "get_status",
+          "connectionId": "kuhplay-conn",
+          "options": {},
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "5": {
+     "type": "button",
+     "style": {
+      "text": "$(kuhplay:current_number) $(kuhplay:current_name)\n-$(kuhplay:current_remaining)",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 0,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "ItgGr3QEqNqpiHlLTWZu3",
+       "definitionId": "any_running",
+       "connectionId": "kuhplay-conn",
+       "options": {},
+       "style": {
+        "bgcolor": 1333810,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "D4ZD9XDfcsTbN9Qm3ZhBf",
+       "definitionId": "remaining_below",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "seconds": {
+         "value": 10,
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 12597547,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "zBddwUu10BaKu3LyjfdQv",
+          "definitionId": "get_status",
+          "connectionId": "kuhplay-conn",
+          "options": {},
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "6": {
+     "type": "button",
+     "style": {
+      "text": "$(kuhplay:current_elapsed)\n/ $(kuhplay:current_duration)\n$(kuhplay:current_progress)%",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 0,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "17dQ75uMzPXOJp4hqDdHI",
+       "definitionId": "any_running",
+       "connectionId": "kuhplay-conn",
+       "options": {},
+       "style": {
+        "bgcolor": 1333810,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "6503rn3k7avUnKXSl2JdO",
+          "definitionId": "get_status",
+          "connectionId": "kuhplay-conn",
+          "options": {},
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "7": {
+     "type": "button",
+     "style": {
+      "text": "LÄUFT $(kuhplay:running_count)\n$(kuhplay:running_list)",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 0,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "ib2DRwyb7YKILlVij2Iob",
+       "definitionId": "any_running",
+       "connectionId": "kuhplay-conn",
+       "options": {},
+       "style": {
+        "bgcolor": 1333810,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "tloLi2r7nG9CbosB0nDc2",
+          "definitionId": "get_status",
+          "connectionId": "kuhplay-conn",
+          "options": {},
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    }
+   },
+   "1": {
+    "0": {
+     "type": "button",
+     "style": {
+      "text": "GO\n$(kuhplay:standby_number) $(kuhplay:standby_name)",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 35374,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "bIbytKByh3DONHKvLfD73",
+       "definitionId": "disconnected",
+       "connectionId": "kuhplay-conn",
+       "options": {},
+       "style": {
+        "bgcolor": 12597547,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "Z57HHSsCqZD0VU2Fezfqv",
+          "definitionId": "go",
+          "connectionId": "kuhplay-conn",
+          "options": {},
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "1": {
+     "type": "button",
+     "style": {
+      "text": "PANIC",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 12597547,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "sYZE1P7kYcBdgYbxQUF0D",
+          "definitionId": "panic",
+          "connectionId": "kuhplay-conn",
+          "options": {},
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "2": {
+     "type": "button",
+     "style": {
+      "text": "PAUSE\nRESUME",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 2056589,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "ywAcPi44Xm0rWaJCDgLH1",
+       "definitionId": "any_paused",
+       "connectionId": "kuhplay-conn",
+       "options": {},
+       "style": {
+        "bgcolor": 15105570,
+        "color": 0
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "71f9TMisSn2oyijiag37M",
+          "definitionId": "toggle_pause_all",
+          "connectionId": "kuhplay-conn",
+          "options": {},
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "3": {
+     "type": "button",
+     "style": {
+      "text": "RESET",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 5592405,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "MIzGBteiulMdETku2TVob",
+          "definitionId": "reset",
+          "connectionId": "kuhplay-conn",
+          "options": {},
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "4": {
+     "type": "button",
+     "style": {
+      "text": "PAUSE\nALL",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 15105570,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "kesYUxN4dr7phNuZZFl8s",
+          "definitionId": "pause_all",
+          "connectionId": "kuhplay-conn",
+          "options": {},
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "5": {
+     "type": "button",
+     "style": {
+      "text": "RESUME\nALL",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 2056589,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "Mee4eiC1QLriRlYefTw77",
+          "definitionId": "resume_all",
+          "connectionId": "kuhplay-conn",
+          "options": {},
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "6": {
+     "type": "button",
+     "style": {
+      "text": "$(kuhplay:last_event)",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 0,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "535MU7ZMUdw1SPPOBd4IO",
+          "definitionId": "get_status",
+          "connectionId": "kuhplay-conn",
+          "options": {},
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "7": {
+     "type": "button",
+     "style": {
+      "text": "SHOW\nMODE",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 3355443,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "yDX68vZIcPbRzuir24gIf",
+       "definitionId": "show_mode",
+       "connectionId": "kuhplay-conn",
+       "options": {},
+       "style": {
+        "bgcolor": 8207512,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "EPtkXScFDaDxgBRawL6Fx",
+          "definitionId": "toggle_show_mode",
+          "connectionId": "kuhplay-conn",
+          "options": {},
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    }
+   },
+   "2": {
+    "0": {
+     "type": "button",
+     "style": {
+      "text": "CUE 1\n$(kuhplay:cue_1_status)\n$(kuhplay:cue_1_remaining)",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 2236962,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "wSQrSPfwqBENy2Rcvkj95",
+       "definitionId": "cue_disarmed",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "1",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 3947580,
+        "color": 9868950
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "VPlcB47sfGGOSi8a0S6by",
+       "definitionId": "cue_is_standby",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "1",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 7889920,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "smXn60UfwoL5elYOXizf9",
+       "definitionId": "cue_playing",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "1",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 3066993,
+        "color": 0
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "CeuIS5UCFmiRCG0rtKaD5",
+       "definitionId": "cue_paused",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "1",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 15105570,
+        "color": 0
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "kO5pmcqArhKoSRTs6SWUH",
+       "definitionId": "cue_remaining_below",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "1",
+         "isExpression": false
+        },
+        "seconds": {
+         "value": 10,
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 12597547,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "ZMimnPf8lWi58wBLrMNTp",
+          "definitionId": "toggle_cue",
+          "connectionId": "kuhplay-conn",
+          "options": {
+           "cue": {
+            "value": "1",
+            "isExpression": false
+           }
+          },
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "1": {
+     "type": "button",
+     "style": {
+      "text": "CUE 2\n$(kuhplay:cue_2_status)\n$(kuhplay:cue_2_remaining)",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 2236962,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "DVPmuiYDbhY7OKHz0FJjT",
+       "definitionId": "cue_disarmed",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "2",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 3947580,
+        "color": 9868950
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "SbOt0lCRkbvYzuMj1gQxr",
+       "definitionId": "cue_is_standby",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "2",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 7889920,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "mKjZstOpVdUvfRqj86A1H",
+       "definitionId": "cue_playing",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "2",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 3066993,
+        "color": 0
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "lYZlFmu6IeXG0pYA0ACyh",
+       "definitionId": "cue_paused",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "2",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 15105570,
+        "color": 0
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "gCzbXQpcHEuWkRJHRckTP",
+       "definitionId": "cue_remaining_below",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "2",
+         "isExpression": false
+        },
+        "seconds": {
+         "value": 10,
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 12597547,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "VyN0Db7ZcRKfr6tQMFYg6",
+          "definitionId": "toggle_cue",
+          "connectionId": "kuhplay-conn",
+          "options": {
+           "cue": {
+            "value": "2",
+            "isExpression": false
+           }
+          },
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "2": {
+     "type": "button",
+     "style": {
+      "text": "CUE 3\n$(kuhplay:cue_3_status)\n$(kuhplay:cue_3_remaining)",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 2236962,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "RQW4PcYrV9YQ3y41GTU9T",
+       "definitionId": "cue_disarmed",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "3",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 3947580,
+        "color": 9868950
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "ZvlWLjzBMAmq2IwzgG0VN",
+       "definitionId": "cue_is_standby",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "3",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 7889920,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "FCtXgoU0M2YvGqfFNuAmL",
+       "definitionId": "cue_playing",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "3",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 3066993,
+        "color": 0
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "SHx3beu1FE8gmgmctEiJT",
+       "definitionId": "cue_paused",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "3",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 15105570,
+        "color": 0
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "MTTsTEAkuA6nV5CcA853i",
+       "definitionId": "cue_remaining_below",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "3",
+         "isExpression": false
+        },
+        "seconds": {
+         "value": 10,
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 12597547,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "to12QWkVfVkt4zjbG2M9W",
+          "definitionId": "toggle_cue",
+          "connectionId": "kuhplay-conn",
+          "options": {
+           "cue": {
+            "value": "3",
+            "isExpression": false
+           }
+          },
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "3": {
+     "type": "button",
+     "style": {
+      "text": "CUE 4\n$(kuhplay:cue_4_status)\n$(kuhplay:cue_4_remaining)",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 2236962,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "XaEArz4GEJtXmIcvLpA4I",
+       "definitionId": "cue_disarmed",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "4",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 3947580,
+        "color": 9868950
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "FYExSUtqWnsjidN4043el",
+       "definitionId": "cue_is_standby",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "4",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 7889920,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "s9KV6V07j7eg7r53ngewL",
+       "definitionId": "cue_playing",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "4",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 3066993,
+        "color": 0
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "RFqpXdziMdefCObzIL3qi",
+       "definitionId": "cue_paused",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "4",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 15105570,
+        "color": 0
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "pDUrK2qLIsvZ5RAnnMMdR",
+       "definitionId": "cue_remaining_below",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "4",
+         "isExpression": false
+        },
+        "seconds": {
+         "value": 10,
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 12597547,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "G2bpilEsB8amHwhUVqyIG",
+          "definitionId": "toggle_cue",
+          "connectionId": "kuhplay-conn",
+          "options": {
+           "cue": {
+            "value": "4",
+            "isExpression": false
+           }
+          },
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "4": {
+     "type": "button",
+     "style": {
+      "text": "CUE 5\n$(kuhplay:cue_5_status)\n$(kuhplay:cue_5_remaining)",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 2236962,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "tE7dhKGEZLkTyYhtDUcEd",
+       "definitionId": "cue_disarmed",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "5",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 3947580,
+        "color": 9868950
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "iswtAa7V7yrRH7DuOU8OA",
+       "definitionId": "cue_is_standby",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "5",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 7889920,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "GWmzAHcmAtqjCoMHAcj7f",
+       "definitionId": "cue_playing",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "5",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 3066993,
+        "color": 0
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "pUuYYZM539DptowKUSsgk",
+       "definitionId": "cue_paused",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "5",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 15105570,
+        "color": 0
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "GJi2BTpEclzXcMsGPtFLs",
+       "definitionId": "cue_remaining_below",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "5",
+         "isExpression": false
+        },
+        "seconds": {
+         "value": 10,
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 12597547,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "Jex6oPjnj89M4mKrz7bME",
+          "definitionId": "toggle_cue",
+          "connectionId": "kuhplay-conn",
+          "options": {
+           "cue": {
+            "value": "5",
+            "isExpression": false
+           }
+          },
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "5": {
+     "type": "button",
+     "style": {
+      "text": "CUE 6\n$(kuhplay:cue_6_status)\n$(kuhplay:cue_6_remaining)",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 2236962,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "c5yTpBhQBydaVDKjPmunM",
+       "definitionId": "cue_disarmed",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "6",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 3947580,
+        "color": 9868950
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "OdjT2f7N8ka0tvzdJohx7",
+       "definitionId": "cue_is_standby",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "6",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 7889920,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "71sbbgnXu48mMQ4bTukN2",
+       "definitionId": "cue_playing",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "6",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 3066993,
+        "color": 0
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "b8qCldQYK2zFWN7RSA5Pv",
+       "definitionId": "cue_paused",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "6",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 15105570,
+        "color": 0
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "hD5PfXAaPUGJAqP1DhIVX",
+       "definitionId": "cue_remaining_below",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "6",
+         "isExpression": false
+        },
+        "seconds": {
+         "value": 10,
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 12597547,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "c3MWBfJZRKCP889qYFlAm",
+          "definitionId": "toggle_cue",
+          "connectionId": "kuhplay-conn",
+          "options": {
+           "cue": {
+            "value": "6",
+            "isExpression": false
+           }
+          },
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "6": {
+     "type": "button",
+     "style": {
+      "text": "CUE 7\n$(kuhplay:cue_7_status)\n$(kuhplay:cue_7_remaining)",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 2236962,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "lhheRC5zJXjbxWE3KBTQA",
+       "definitionId": "cue_disarmed",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "7",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 3947580,
+        "color": 9868950
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "1eCKGsB6i1iJDFJ6zLD1W",
+       "definitionId": "cue_is_standby",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "7",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 7889920,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "uzXVuM5XEAjvaWJgs9k9M",
+       "definitionId": "cue_playing",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "7",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 3066993,
+        "color": 0
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "AAgYOvMU7pVHNB41cY9dC",
+       "definitionId": "cue_paused",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "7",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 15105570,
+        "color": 0
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "7T0Ig9mYT9jFmOh3j2NG7",
+       "definitionId": "cue_remaining_below",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "7",
+         "isExpression": false
+        },
+        "seconds": {
+         "value": 10,
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 12597547,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "i82Mvrd15Oj5kE7H5hWDc",
+          "definitionId": "toggle_cue",
+          "connectionId": "kuhplay-conn",
+          "options": {
+           "cue": {
+            "value": "7",
+            "isExpression": false
+           }
+          },
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "7": {
+     "type": "button",
+     "style": {
+      "text": "CUE 8\n$(kuhplay:cue_8_status)\n$(kuhplay:cue_8_remaining)",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 2236962,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "cZcF2mBnLNuBxqHhVNRUe",
+       "definitionId": "cue_disarmed",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "8",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 3947580,
+        "color": 9868950
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "H7MMmxR55zk7n6TCVGugS",
+       "definitionId": "cue_is_standby",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "8",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 7889920,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "IoNmMTZNSuN9k5kmpcAZq",
+       "definitionId": "cue_playing",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "8",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 3066993,
+        "color": 0
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "GYbHtMKngbD5V3ep4IIkN",
+       "definitionId": "cue_paused",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "8",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 15105570,
+        "color": 0
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "8geueEfI7kvJDm9pdl619",
+       "definitionId": "cue_remaining_below",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "8",
+         "isExpression": false
+        },
+        "seconds": {
+         "value": 10,
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 12597547,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "j1pM6JRGDWZRvGsfZq3UH",
+          "definitionId": "toggle_cue",
+          "connectionId": "kuhplay-conn",
+          "options": {
+           "cue": {
+            "value": "8",
+            "isExpression": false
+           }
+          },
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    }
+   },
+   "3": {
+    "0": {
+     "type": "button",
+     "style": {
+      "text": "TEST\nGRID",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 3355443,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "WyUU2mhe6xKjJr5wE3Dtw",
+       "definitionId": "test_pattern",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "route": {
+         "value": "",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 2719929,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "BIxumSS8hQjfuI81q3GKk",
+          "definitionId": "test_pattern",
+          "connectionId": "kuhplay-conn",
+          "options": {
+           "route": {
+            "value": "",
+            "isExpression": false
+           },
+           "mode": {
+            "value": "toggle",
+            "isExpression": false
+           }
+          },
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "1": {
+     "type": "button",
+     "style": {
+      "text": "VOLLBILD\n$(kuhplay:output_mode)",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 3355443,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "iEakp6IZ2Ej1DoREKm1Cm",
+       "definitionId": "fullscreen",
+       "connectionId": "kuhplay-conn",
+       "options": {},
+       "style": {
+        "bgcolor": 2719929,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "4lC6Hfu6UG7SwrpbkKiUv",
+          "definitionId": "output_mode",
+          "connectionId": "kuhplay-conn",
+          "options": {
+           "mode": {
+            "value": "toggle",
+            "isExpression": false
+           }
+          },
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "2": {
+     "type": "button",
+     "style": {
+      "text": "$(kuhplay:timecode)",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 0,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "RkWvYtHha2nf5gUMahft5",
+       "definitionId": "timecode_running",
+       "connectionId": "kuhplay-conn",
+       "options": {},
+       "style": {
+        "bgcolor": 1333810,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "OMCxwHdthe9c25vVRXIPy",
+          "definitionId": "get_status",
+          "connectionId": "kuhplay-conn",
+          "options": {},
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "3": {
+     "type": "button",
+     "style": {
+      "text": "TC\n$(kuhplay:timecode_state)\n$(kuhplay:timecode_fps) fps",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 0,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "sOXkC1hzHkqxn2yo3k6C7",
+       "definitionId": "timecode_running",
+       "connectionId": "kuhplay-conn",
+       "options": {},
+       "style": {
+        "bgcolor": 3066993,
+        "color": 0
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      },
+      {
+       "type": "feedback",
+       "id": "KcX5slyHBDfBUD1pWGB0h",
+       "definitionId": "timecode_stopped",
+       "connectionId": "kuhplay-conn",
+       "options": {},
+       "style": {
+        "bgcolor": 12597547,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "JYBaVLwnqwRcDqo2aetK6",
+          "definitionId": "get_status",
+          "connectionId": "kuhplay-conn",
+          "options": {},
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "4": {
+     "type": "button",
+     "style": {
+      "text": "PH →\nCUE 1",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 3944960,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "f5H6qTf5N8gb5JtyKuj7b",
+       "definitionId": "cue_at_playhead",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "1",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 15844367,
+        "color": 0
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "e4R1LAKvYWnfX8hyoqgGc",
+          "definitionId": "set_playhead",
+          "connectionId": "kuhplay-conn",
+          "options": {
+           "cue": {
+            "value": "1",
+            "isExpression": false
+           }
+          },
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "5": {
+     "type": "button",
+     "style": {
+      "text": "GO\nCUE 1",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 25640,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "FrRNsraSS6hbcnbMEdHtE",
+       "definitionId": "cue_running",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "1",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 3066993,
+        "color": 0
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "SyAMBDqUo7v4uzUUfgyZp",
+          "definitionId": "go_to",
+          "connectionId": "kuhplay-conn",
+          "options": {
+           "cue": {
+            "value": "1",
+            "isExpression": false
+           }
+          },
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "6": {
+     "type": "button",
+     "style": {
+      "text": "STOP\nCUE 1",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 5248020,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [
+      {
+       "type": "feedback",
+       "id": "LRORjD8LUQD7E3lLi6Vxk",
+       "definitionId": "cue_running",
+       "connectionId": "kuhplay-conn",
+       "options": {
+        "cue": {
+         "value": "1",
+         "isExpression": false
+        }
+       },
+       "style": {
+        "bgcolor": 12597547,
+        "color": 16777215
+       },
+       "isInverted": {
+        "value": false,
+        "isExpression": false
+       },
+       "upgradeIndex": -1
+      }
+     ],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "BIr9Wqg3sO3ftBvBC4SlD",
+          "definitionId": "stop_cue",
+          "connectionId": "kuhplay-conn",
+          "options": {
+           "cue": {
+            "value": "1",
+            "isExpression": false
+           }
+          },
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    },
+    "7": {
+     "type": "button",
+     "style": {
+      "text": "FEHLER\n$(kuhplay:last_error)",
+      "textExpression": false,
+      "size": "auto",
+      "png64": null,
+      "alignment": "center:center",
+      "pngalignment": "center:center",
+      "color": 16777215,
+      "bgcolor": 0,
+      "show_topbar": "default"
+     },
+     "options": {
+      "stepProgression": "auto",
+      "stepExpression": "",
+      "rotaryActions": false
+     },
+     "feedbacks": [],
+     "steps": {
+      "0": {
+       "action_sets": {
+        "down": [
+         {
+          "id": "Ym5Na5SIHEPBgGe9mDLXr",
+          "definitionId": "get_status",
+          "connectionId": "kuhplay-conn",
+          "options": {},
+          "type": "action",
+          "upgradeIndex": -1
+         }
+        ],
+        "up": []
+       },
+       "options": {
+        "runWhileHeld": []
+       }
+      }
+     },
+     "localVariables": []
+    }
+   }
+  },
+  "gridSize": {
+   "minColumn": 0,
+   "maxColumn": 7,
+   "minRow": 0,
+   "maxRow": 3
+  },
+  "pageVariables": []
+ },
+ "instances": {
+  "kuhplay-conn": {
+   "moduleInstanceType": "connection",
+   "moduleId": "kuhplay",
+   "moduleVersionId": "0.1.12",
+   "updatePolicy": "stable",
+   "sortOrder": 0,
+   "label": "kuhplay",
+   "isFirstInit": false,
+   "config": {
+    "host": "127.0.0.1",
+    "port": 9999
+   },
+   "secrets": {},
+   "lastUpgradeIndex": -1,
+   "enabled": true
+  }
+ },
+ "connectionCollections": [],
+ "oldPageNumber": 1,
+ "imageLibrary": [],
+ "imageLibraryCollections": []
+}

@@ -66,7 +66,7 @@ pub fn start_companion_server(
         tokio::spawn(async move {
             while let Ok(event) = status_rx.recv().await {
                 if let RemoteEvent::Status(status) = event {
-                    *state.status.lock().await = Some(status);
+                    *state.status.lock().await = Some(*status);
                 }
             }
         });
@@ -121,7 +121,7 @@ async fn handle_client(stream: TcpStream, state: CompanionState) {
 
     // Initial: aktuellen Status senden.
     if let Some(status) = state.status.lock().await.as_ref() {
-        let msg = serde_json::to_string(&RemoteEvent::Status(status.clone())).unwrap();
+        let msg = serde_json::to_string(&RemoteEvent::Status(Box::new(status.clone()))).unwrap();
         let _ = writer.write_all(format!("{msg}\n").as_bytes()).await;
     }
 

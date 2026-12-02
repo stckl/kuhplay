@@ -68,6 +68,21 @@ pub enum RemoteCommand {
     },
     /// Status anfordern (Antwort: [`RemoteEvent::Status`]).
     GetStatus,
+    /// Testbild einer Output Route (per Name) oder aller Routen (`route`
+    /// leer) an/aus; `enabled` leer = umschalten (alle an → aus, sonst an).
+    SetTestPattern {
+        #[serde(default)]
+        route: Option<String>,
+        #[serde(default)]
+        enabled: Option<bool>,
+    },
+    /// JSON-Daten an einen laufenden HTML-Cue schicken (per Q-Nummer). Ist
+    /// `cue` ein HTML-Data-Cue, gehen die Daten an dessen Ziel-HTML-Cue.
+    /// Die Show selbst bleibt unverändert.
+    SendData {
+        cue: String,
+        data: serde_json::Value,
+    },
     /// Rohe MIDI Note On (Channel 1–16, Note 0–127) – für Cue-MIDI-Trigger.
     MidiNote {
         channel: u8,
@@ -218,6 +233,11 @@ impl RemoteCommand {
                 | Self::StopCue { .. }
                 | Self::SetShowMode { .. }
                 | Self::GetStatus
+                | Self::SetPlayhead { .. }
+                | Self::SetTestPattern { .. }
+                | Self::SetOutputMode { .. }
+                | Self::SendData { .. }
+                | Self::PushJson { .. }
         )
     }
 
@@ -245,6 +265,9 @@ impl RemoteCommand {
                 | Self::GetStatus
                 | Self::SetActiveCart { .. }
                 | Self::SetPlayhead { .. }
+                | Self::SetTestPattern { .. }
+                | Self::SetOutputMode { .. }
+                | Self::SendData { .. }
                 | Self::ReceiveTimecode { .. }
                 | Self::MidiNote { .. }
                 | Self::OscAddress { .. }
@@ -262,7 +285,7 @@ impl RemoteCommand {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RemoteEvent {
     /// Vollständiger Status-Snapshot (initial + auf Anfrage).
-    Status(RemoteStatus),
+    Status(Box<RemoteStatus>),
     /// Einzel-Update: Cue gestartet.
     CueStarted {
         id: Uuid,
@@ -390,6 +413,36 @@ pub struct RemoteStatus {
     pub carts: Vec<CartInfo>,
     /// Alle Cues des aktiven Carts (für Liste in Remote-UI).
     pub cues: Vec<CueInfo>,
+    /// Output Routes mit Testbild-Zustand (für Companion-Feedback).
+    #[serde(default)]
+    pub routes: Vec<RouteInfo>,
+    /// Video-Ausgabe: `off`, `preview` oder `displays` (Vollbild).
+    #[serde(default)]
+    pub output_mode: String,
+    /// Zuletzt empfangener externer Timecode (`None` = noch nie).
+    #[serde(default)]
+    pub timecode: Option<Box<TimecodeInfo>>,
+}
+
+/// Externer Timecode (LTC/MTC/OSC-Eingang) für Remote-Anzeigen.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TimecodeInfo {
+    /// `HH:MM:SS:FF`.
+    pub display: String,
+    /// Zeitpunkt in Millisekunden.
+    pub ms: u64,
+    /// Bildrate (ganzzahlig).
+    pub fps: u32,
+    /// Wie lange der letzte Empfang her ist (läuft der Timecode noch?).
+    pub age_ms: u64,
+}
+
+/// Output Route (Name + Testbild an/aus).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RouteInfo {
+    pub id: Uuid,
+    pub name: String,
+    pub test_pattern: bool,
 }
 
 /// Standby-Cue (nächster GO).
@@ -458,6 +511,9 @@ impl RemoteStatus {
             running,
             carts,
             cues,
+            routes: Vec::new(),
+            output_mode: String::new(),
+            timecode: None,
         }
     }
 }
@@ -627,6 +683,45 @@ mod tests {
     }
 
     #[test]
+    fn companion_commands_for_test_pattern_output_and_html_data() {
+        let cases = [
+            r#"{"action":"set_test_pattern"}"#,
+            r#"{"action":"set_test_pattern","route":"LED","enabled":true}"#,
+            r#"{"action":"set_output_mode","mode":"displays"}"#,
+            r#"{"action":"set_playhead","id":"8993a6b3-e689-4504-8d7b-a92b4c8ac95e"}"#,
+            r#"{"action":"send_data","cue":"4","data":{"score":3}}"#,
+            r#"{"action":"push_json","id":"8993a6b3-e689-4504-8d7b-a92b4c8ac95e"}"#,
+        ];
+        for json in cases {
+            let cmd: RemoteCommand = serde_json::from_str(json).unwrap();
+            assert!(cmd.is_playback(), "Companion muss {json} dürfen");
+        }
+        // Nicht über Companion: Bearbeiten und JavaScript.
+        for json in [
+            r#"{"action":"eval_js","id":"8993a6b3-e689-4504-8d7b-a92b4c8ac95e","script":"x"}"#,
+            r#"{"action":"new_cue","cue_type":"Wait"}"#,
+        ] {
+            let cmd: RemoteCommand = serde_json::from_str(json).unwrap();
+            assert!(
+                !cmd.is_playback(),
+                "{json} bleibt der Web-Remote vorbehalten"
+            );
+        }
+        // Testgrid, Vollbild und HTML-Daten gehen auch im Show-Mode.
+        let cmd: RemoteCommand = serde_json::from_str(r#"{"action":"set_test_pattern"}"#).unwrap();
+        assert!(!cmd.is_edit());
+    }
+
+    #[test]
+    fn remote_status_without_new_fields_still_parses() {
+        let json = r#"{"show_name":"S","show_mode":false,"active_cart":0,
+            "active_cart_name":"C","playhead":0,"standby":null,"running":[],
+            "carts":[],"cues":[]}"#;
+        let status: RemoteStatus = serde_json::from_str(json).unwrap();
+        assert!(status.routes.is_empty() && status.timecode.is_none());
+    }
+
+    #[test]
     fn remote_status_serde() {
         let status = RemoteStatus {
             show_name: "Test Show".to_string(),
@@ -647,6 +742,9 @@ mod tests {
                 cue_count: 10,
             }],
             cues: vec![],
+            routes: vec![],
+            output_mode: String::new(),
+            timecode: None,
         };
         let json = serde_json::to_string_pretty(&status).unwrap();
         let back: RemoteStatus = serde_json::from_str(&json).unwrap();

@@ -259,6 +259,8 @@ pub struct ShowApp {
     last_workspace_json: String,
     /// Aktuelle Video-Ausgabe.
     pub output_mode: OutputMode,
+    /// Zuletzt empfangener externer Timecode + Empfangszeit (Remote-Status).
+    last_timecode: Option<(crate::core::Timecode, Instant)>,
     /// Von Hand geschlossene Vorschau-Fenster (bis zum nächsten Moduswechsel).
     pub(super) closed_previews: std::sync::Arc<std::sync::Mutex<HashSet<Uuid>>>,
     /// macOS-Menüleiste; `None` = egui-Menüleiste (auch in Headless-Tests).
@@ -644,6 +646,7 @@ impl ShowApp {
             ctrl_click_active: false,
             last_workspace_json: String::new(),
             output_mode: OutputMode::Off,
+            last_timecode: None,
             closed_previews: Default::default(),
             #[cfg(target_os = "macos")]
             native_menu: None,
@@ -2124,6 +2127,31 @@ impl ShowApp {
                     .ok_or("Only top-level cues can be moved.")?;
                 list.move_to(from, to);
             }
+            RemoteCommand::SetTestPattern { route, enabled } => {
+                let ids: Vec<Uuid> = self
+                    .routes
+                    .routes()
+                    .iter()
+                    .filter(|r| route.as_deref().is_none_or(|name| r.name == name))
+                    .map(|r| r.id)
+                    .collect();
+                if ids.is_empty() {
+                    return Err(match route {
+                        Some(name) => format!("Output route '{name}' not found."),
+                        None => "There are no output routes.".to_string(),
+                    });
+                }
+                let on = enabled.unwrap_or_else(|| {
+                    !ids.iter()
+                        .all(|id| self.routes.find(*id).is_some_and(|r| r.test_pattern))
+                });
+                for id in ids {
+                    if let Some(r) = self.routes.find_mut(id) {
+                        r.test_pattern = on;
+                    }
+                }
+                self.configure_routes();
+            }
             RemoteCommand::SetPlayhead { id } => {
                 let index = self
                     .carts
@@ -2249,6 +2277,28 @@ impl ShowApp {
             }
             RemoteCommand::EvalJs { id, script } => {
                 self.dispatch(vec![EngineCommand::EvalJs { cue_id: id, script }]);
+            }
+            RemoteCommand::SendData { cue, data } => {
+                fn find<'a>(cues: &'a [Cue], number: &str) -> Option<&'a Cue> {
+                    cues.iter().find_map(|c| {
+                        (c.number == number)
+                            .then_some(c)
+                            .or_else(|| find(&c.children, number))
+                    })
+                }
+                let found = find(self.carts.cues(), cue.trim())
+                    .ok_or_else(|| format!("Cue {cue} not found in the active cart."))?;
+                let target = match found.cue_type {
+                    CueType::Html => found.id,
+                    CueType::HtmlData => {
+                        found.data_target.ok_or("Choose a target HTML cue first.")?
+                    }
+                    _ => return Err(format!("Cue {cue} is not an HTML or HTML data cue.")),
+                };
+                self.dispatch(vec![EngineCommand::PushJson {
+                    target,
+                    payload: data,
+                }]);
             }
             RemoteCommand::PushJson { id } => {
                 let cue = self.carts.find_cue_any(id).ok_or("Cue not found.")?;
@@ -2563,7 +2613,7 @@ impl ShowApp {
                 duration_ms: c.duration.as_millis() as u64,
             })
             .collect();
-        RemoteStatus::from_app(
+        let mut status = RemoteStatus::from_app(
             &self.show_name,
             self.show_mode,
             self.carts.active_index(),
@@ -2573,14 +2623,39 @@ impl ShowApp {
             running,
             carts,
             cues,
-        )
+        );
+        status.routes = self
+            .routes
+            .routes()
+            .iter()
+            .map(|r| crate::remote::RouteInfo {
+                id: r.id,
+                name: r.name.clone(),
+                test_pattern: r.test_pattern,
+            })
+            .collect();
+        status.output_mode = match self.output_mode {
+            OutputMode::Off => "off",
+            OutputMode::Preview => "preview",
+            OutputMode::Displays => "displays",
+        }
+        .to_string();
+        if let Some((tc, at)) = self.last_timecode {
+            status.timecode = Some(Box::new(crate::remote::TimecodeInfo {
+                display: tc.to_string(),
+                ms: tc.to_duration().as_millis() as u64,
+                fps: tc.fps.frames_per_second() as u32,
+                age_ms: at.elapsed().as_millis() as u64,
+            }));
+        }
+        status
     }
 
     /// Pusht den aktuellen Status-Snapshot an alle Remote-Clients. Die
     /// Server cachen ihn für `GET /api/status` und neue Verbindungen.
     fn broadcast_remote_status(&self) {
         let status = self.build_remote_status();
-        self.broadcast_remote_event(RemoteEvent::Status(status));
+        self.broadcast_remote_event(RemoteEvent::Status(Box::new(status)));
     }
 
     /// Q-Nummer + Name eines Cues (für Remote-Events) – über alle Carts
@@ -2603,6 +2678,7 @@ impl ShowApp {
     /// Engine injizieren (chasing Cues springen mit) und alle Timecode-Trigger-
     /// Cues feuern, deren Trigger ≤ tc ist („timecode trigger").
     pub fn receive_timecode(&mut self, tc: crate::core::Timecode) {
+        self.last_timecode = Some((tc, Instant::now()));
         let mut commands = vec![EngineCommand::InjectTimecode { tc }];
         commands.extend(self.carts.receive_timecode(tc));
         self.dispatch(commands);

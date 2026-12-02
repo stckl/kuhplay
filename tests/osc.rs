@@ -144,7 +144,9 @@ fn osc_out_encodes_events() {
 
     // Status → /kuhplay/status mit 7 Argumenten.
     let status = RemoteStatus::from_app("Show", true, 0, "Cart 1", 3, None, vec![], vec![], vec![]);
-    event_tx.send(RemoteEvent::Status(status)).unwrap();
+    event_tx
+        .send(RemoteEvent::Status(Box::new(status)))
+        .unwrap();
     let msg = recv_osc(&socket);
     assert_eq!(msg.addr, "/kuhplay/status");
     assert_eq!(msg.args.len(), 7);

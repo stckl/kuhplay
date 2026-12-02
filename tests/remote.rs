@@ -136,7 +136,9 @@ async fn companion_status_cache_fuer_neue_clients() {
     tokio::time::sleep(Duration::from_millis(100)).await;
 
     // App pusht Status (wird vom Server gecacht).
-    event_tx.send(RemoteEvent::Status(sample_status())).unwrap();
+    event_tx
+        .send(RemoteEvent::Status(Box::new(sample_status())))
+        .unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
 
     // Neuer Client bekommt den gecachten Status als erste Zeile – ohne
@@ -211,7 +213,9 @@ async fn web_remote_http_end_to_end() {
     assert!(resp.starts_with("HTTP/1.1 4"), "ungültiges JSON: {resp}");
 
     // Status-Broadcast → /api/status liefert ihn (Status-Cacher).
-    event_tx.send(RemoteEvent::Status(sample_status())).unwrap();
+    event_tx
+        .send(RemoteEvent::Status(Box::new(sample_status())))
+        .unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     let resp = http_request(
         port,

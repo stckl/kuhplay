@@ -259,7 +259,7 @@ pub fn start_web_remote_with_auth(
         tokio::spawn(async move {
             while let Ok(event) = status_rx.recv().await {
                 match event {
-                    RemoteEvent::Status(status) => *state.status.lock().await = Some(status),
+                    RemoteEvent::Status(status) => *state.status.lock().await = Some(*status),
                     RemoteEvent::Workspace(workspace) => {
                         *state.workspace.lock().await = Some(workspace)
                     }
@@ -479,7 +479,7 @@ async fn handle_socket(mut socket: WebSocket, state: WebRemoteState, token: Opti
 
     // Initial: aktuellen Status senden (falls vorhanden).
     if let Some(status) = state.status.lock().await.clone() {
-        let msg = serde_json::to_string(&RemoteEvent::Status(status)).unwrap();
+        let msg = serde_json::to_string(&RemoteEvent::Status(Box::new(status))).unwrap();
         let _ = socket.send(Message::Text(msg.into())).await;
     }
 
@@ -584,6 +584,9 @@ mod tests {
             running: vec![],
             carts: vec![],
             cues: vec![],
+            routes: vec![],
+            output_mode: String::new(),
+            timecode: None,
         };
         update_status(&state, status).await;
         broadcast_event(&state, RemoteEvent::Pong);
