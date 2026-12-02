@@ -162,6 +162,8 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run build
+          # Steuerseite neben das Paket legen: Release-Assets müssen flach sein.
+          cp seiten/*.companionconfig .
 
       - uses: actions/upload-artifact@v4
         with:
@@ -170,7 +172,7 @@ jobs:
           # Modul + fertige Steuerseite zum Importieren in Companion.
           path: |
             companion/kuhplay/kuhplay-*.tgz
-            companion/kuhplay/seiten/*.companionconfig
+            companion/kuhplay/*.companionconfig
 
   draft:
     name: Release-Entwurf
