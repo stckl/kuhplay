@@ -2127,6 +2127,14 @@ impl ShowApp {
                     .ok_or("Only top-level cues can be moved.")?;
                 list.move_to(from, to);
             }
+            // Ohne Route: Test-Grid wie der Footer-Button (alle Stages).
+            RemoteCommand::SetTestPattern {
+                route: None,
+                enabled,
+            } => {
+                let on = enabled.unwrap_or(!self.ui.test_grid);
+                self.set_test_grid(on);
+            }
             RemoteCommand::SetTestPattern { route, enabled } => {
                 let ids: Vec<Uuid> = self
                     .routes
@@ -2576,10 +2584,20 @@ impl ShowApp {
             name: c.name.clone(),
             armed: c.is_armed,
         });
-        let running = active
-            .cues()
-            .iter()
-            .filter(|c| is_running_status(c.status))
+        // Laufende Cues inkl. Kinder laufender Gruppen (z. B. das Video, das
+        // im Werbeloop gerade spielt) – Remote zeigt dessen Lauf-/Restzeit.
+        fn collect<'a>(cues: &'a [Cue], out: &mut Vec<&'a Cue>) {
+            for c in cues {
+                if is_running_status(c.status) {
+                    out.push(c);
+                    collect(&c.children, out);
+                }
+            }
+        }
+        let mut running_cues = Vec::new();
+        collect(active.cues(), &mut running_cues);
+        let running = running_cues
+            .into_iter()
             .map(|c| RunningCue {
                 id: c.id,
                 number: c.number.clone(),
@@ -2589,7 +2607,7 @@ impl ShowApp {
                     .elapsed_of(c)
                     .map(crate::remote::duration_ms)
                     .unwrap_or(0),
-                duration_ms: c.duration.as_millis() as u64,
+                duration_ms: self.runtime_of(c).unwrap_or(c.duration).as_millis() as u64,
             })
             .collect();
         let carts = (0..self.carts.cart_count())
@@ -2610,7 +2628,7 @@ impl ShowApp {
                 armed: c.is_armed,
                 status: format!("{:?}", c.status),
                 is_running: is_running_status(c.status),
-                duration_ms: c.duration.as_millis() as u64,
+                duration_ms: self.runtime_of(c).unwrap_or(c.duration).as_millis() as u64,
             })
             .collect();
         let mut status = RemoteStatus::from_app(
@@ -2634,6 +2652,7 @@ impl ShowApp {
                 test_pattern: r.test_pattern,
             })
             .collect();
+        status.test_grid = self.ui.test_grid;
         status.output_mode = match self.output_mode {
             OutputMode::Off => "off",
             OutputMode::Preview => "preview",

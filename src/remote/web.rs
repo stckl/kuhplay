@@ -586,6 +586,7 @@ mod tests {
             cues: vec![],
             routes: vec![],
             output_mode: String::new(),
+            test_grid: false,
             timecode: None,
         };
         update_status(&state, status).await;

@@ -67,6 +67,7 @@ class KuhPlayInstance extends InstanceBase {
 		this.cues = new Map() // Cue-Nummer → CueInfo (aktiver Cart)
 		this.running = new Map() // Cue-ID → RunningCue (bzw. {id, number, name})
 		this.lastStarted = null // ID des zuletzt gestarteten Cues
+		this.localStart = new Map() // Cue-ID → Startzeit (falls die App keine Laufzeit kennt)
 		this.cueListKey = '' // Fingerabdruck der Cue-Liste (Definitionen neu?)
 		this.routes = [] // Output Routes mit Testbild-Zustand
 		this.routeKey = ''
@@ -116,6 +117,8 @@ class KuhPlayInstance extends InstanceBase {
 		this.socket = new TCPHelper(this.config.host, port)
 
 		this.socket.on('connect', () => {
+			this.lastError = ''
+			this.setVariableValues({ last_error: '' })
 			this.updateStatus(InstanceStatus.Ok)
 			this.setConnected(true)
 			this.sendCommand({ action: 'get_status' })
@@ -173,6 +176,7 @@ class KuhPlayInstance extends InstanceBase {
 				return
 			case 'cue_started':
 				this.running.set(ev.id, { id: ev.id, number: ev.number, name: ev.name, status: 'Playing', elapsed_ms: 0 })
+				this.localStart.set(ev.id, Date.now())
 				this.lastStarted = ev.id
 				this.setCueStatus(ev.id, 'Playing')
 				this.event(`Gestartet: ${ev.number} ${ev.name}`.trim())
@@ -237,6 +241,8 @@ class KuhPlayInstance extends InstanceBase {
 		this.statusAt = Date.now()
 		this.cues = new Map((s.cues || []).map((c) => [c.number, c]))
 		this.running = new Map((s.running || []).map((c) => [c.id, c]))
+		for (const id of this.running.keys()) if (!this.localStart.has(id)) this.localStart.set(id, Date.now())
+		for (const id of [...this.localStart.keys()]) if (!this.running.has(id)) this.localStart.delete(id)
 		if (this.lastStarted && !this.running.has(this.lastStarted)) this.lastStarted = null
 
 		// Cue-Liste geändert → Dropdowns und Cue-Variablen neu definieren.
@@ -272,7 +278,7 @@ class KuhPlayInstance extends InstanceBase {
 		values.playhead_position = list.length ? `${Math.min((s.playhead ?? 0) + 1, list.length)}/${list.length}` : ''
 		this.routes = s.routes || []
 		const onRoutes = this.routes.filter((r) => r.test_pattern)
-		values.test_pattern = onRoutes.length ? 'An' : 'Aus'
+		values.test_pattern = s.test_grid ? 'An' : 'Aus'
 		values.test_pattern_routes = onRoutes.map((r) => r.name).join(', ')
 		values.route_names = this.routes.map((r) => r.name).join(', ')
 		const routeKey = this.routes.map((r) => r.name).join('\u0001')
@@ -336,7 +342,10 @@ class KuhPlayInstance extends InstanceBase {
 	/** Verstrichene Zeit eines laufenden Cues, lokal hochgerechnet. */
 	elapsedOf(r) {
 		let ms = r.elapsed_ms || 0
-		if (r.status === 'Playing' && this.statusAt) ms += Date.now() - this.statusAt
+		if (!ms && this.localStart.has(r.id)) {
+			// App meldet keine Laufzeit (z. B. Gruppe): selbst ab dem Start zählen.
+			ms = Date.now() - this.localStart.get(r.id)
+		} else if (r.status === 'Playing' && this.statusAt) ms += Date.now() - this.statusAt
 		return r.duration_ms ? Math.min(ms, r.duration_ms) : ms
 	}
 
@@ -455,9 +464,9 @@ class KuhPlayInstance extends InstanceBase {
 		return {
 			type: 'dropdown',
 			id: 'route',
-			label: 'Ausgang (Output Route)',
+			label: 'Wo',
 			default: '',
-			choices: [{ id: '', label: 'Alle Ausgänge' }, ...this.routes.map((r) => ({ id: r.name, label: r.name }))],
+			choices: [{ id: '', label: 'Test-Grid über den Stages (wie in KuhPlay)' }, ...this.routes.map((r) => ({ id: r.name, label: r.name }))],
 			allowCustom: true,
 		}
 	}
@@ -768,11 +777,13 @@ class KuhPlayInstance extends InstanceBase {
 			test_pattern: {
 				type: 'boolean',
 				name: 'Testgrid aktiv',
-				description: 'Aktiv, wenn das Testgrid auf dem gewählten Ausgang (bzw. irgendeinem) an ist.',
+				description: 'Alle Ausgänge: Test-Grid über den Stages (wie der Button in KuhPlay). Sonst: Testbild dieses Ausgangs.',
 				options: [this.routeOption()],
 				defaultStyle: { bgcolor: rgb(41, 128, 185), color: WHITE },
 				callback: (fb) =>
-					this.routes.some((r) => r.test_pattern && (!fb.options.route || r.name === fb.options.route)),
+					fb.options.route
+						? this.routes.some((r) => r.test_pattern && r.name === fb.options.route)
+						: !!(this.status && this.status.test_grid),
 			},
 			cue_at_playhead: cueFb(
 				'Playhead steht auf Cue',
@@ -858,8 +869,8 @@ class KuhPlayInstance extends InstanceBase {
 			{ variableId: 'playhead_number', name: 'Playhead: Cue-Nummer' },
 			{ variableId: 'playhead_name', name: 'Playhead: Cue-Name' },
 			{ variableId: 'playhead_position', name: 'Playhead: Position (x/y)' },
-			{ variableId: 'test_pattern', name: 'Testgrid (An/Aus)' },
-			{ variableId: 'test_pattern_routes', name: 'Testgrid an auf (Ausgänge)' },
+			{ variableId: 'test_pattern', name: 'Testgrid über den Stages (An/Aus)' },
+			{ variableId: 'test_pattern_routes', name: 'Testbild an auf (Output Routes)' },
 			{ variableId: 'route_names', name: 'Ausgänge (Output Routes)' },
 			{ variableId: 'output_mode', name: 'Video-Ausgabe (Aus/Vorschau/Vollbild)' },
 			{ variableId: 'timecode', name: 'Timecode (HH:MM:SS:FF)' },

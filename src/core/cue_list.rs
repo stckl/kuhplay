@@ -851,10 +851,26 @@ impl CueList {
     /// Remote-Steuerung. Triggert den Cue direkt (wie die Control-Action
     /// `Start`), ohne den Playhead zu bewegen. Liefert `None`, wenn kein
     /// Cue mit dieser Nummer existiert oder der Cue nicht triggerbar ist
-    /// (nicht armed / nicht in Standby).
+    /// (nicht armed / laufende Gruppe).
+    ///
+    /// Wie GO: Ein Cue, der schon gespielt hat, gestoppt wurde (Panic) oder
+    /// noch läuft, startet neu – sonst ginge ein Zeitplan-Button nur einmal.
+    /// Laufende Gruppen bleiben unberührt.
     pub fn go_to_number(&mut self, number: &str) -> Option<GoOutcome> {
         let index = self.find_index_by_number(Some(number))?;
         let mut commands = Vec::new();
+        let cue = &self.cues[index];
+        if cue.is_armed && cue.status != CueStatus::Standby {
+            if cue.cue_type == CueType::Group && cue.status.is_active() {
+                return None;
+            }
+            let id = cue.id;
+            if cue.status.is_active() {
+                commands.extend(self.stop_running(id));
+                self.restarted.insert(id);
+            }
+            self.cues[index].reset_status_recursive();
+        }
         if !self.trigger_by_number(number, &mut commands) {
             return None;
         }

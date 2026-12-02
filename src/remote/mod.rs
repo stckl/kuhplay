@@ -68,8 +68,9 @@ pub enum RemoteCommand {
     },
     /// Status anfordern (Antwort: [`RemoteEvent::Status`]).
     GetStatus,
-    /// Testbild einer Output Route (per Name) oder aller Routen (`route`
-    /// leer) an/aus; `enabled` leer = umschalten (alle an → aus, sonst an).
+    /// Test-Grid an/aus: ohne `route` wie der Footer-Button (Raster über
+    /// allen Stages), mit `route` das Testbild dieser Output Route.
+    /// `enabled` leer = umschalten.
     SetTestPattern {
         #[serde(default)]
         route: Option<String>,
@@ -419,6 +420,9 @@ pub struct RemoteStatus {
     /// Video-Ausgabe: `off`, `preview` oder `displays` (Vollbild).
     #[serde(default)]
     pub output_mode: String,
+    /// Test-Grid über den Stages (Footer-Button) an?
+    #[serde(default)]
+    pub test_grid: bool,
     /// Zuletzt empfangener externer Timecode (`None` = noch nie).
     #[serde(default)]
     pub timecode: Option<Box<TimecodeInfo>>,
@@ -513,6 +517,7 @@ impl RemoteStatus {
             cues,
             routes: Vec::new(),
             output_mode: String::new(),
+            test_grid: false,
             timecode: None,
         }
     }
@@ -744,6 +749,7 @@ mod tests {
             cues: vec![],
             routes: vec![],
             output_mode: String::new(),
+            test_grid: false,
             timecode: None,
         };
         let json = serde_json::to_string_pretty(&status).unwrap();

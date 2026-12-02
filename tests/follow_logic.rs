@@ -296,3 +296,32 @@ fn g0_control_lange_kette_ueber_tiefen_guard() {
         "Kette endet kontrolliert: {statuses:?}"
     );
 }
+
+/// Zeitplan-Button: GoTo auf einen Cue, der schon gelaufen ist oder per
+/// Panic gestoppt wurde, startet ihn neu (wie GO) – nicht nur beim ersten Mal.
+#[test]
+fn goto_startet_gestoppten_und_abgelaufenen_cue_neu() {
+    let mut list = CueList::new();
+    list.add(wait_cue("1", 30));
+    list.add(wait_cue("10", 30));
+
+    list.go_to_number("10").expect("erstes GoTo 10");
+    assert_eq!(list.cues()[1].status, CueStatus::Playing);
+
+    // Panic: alles gestoppt.
+    list.stop_all_running();
+    assert_ne!(list.cues()[1].status, CueStatus::Playing);
+    let outcome = list.go_to_number("10").expect("GoTo 10 nach Panic");
+    assert!(!outcome.commands.is_empty(), "Start-Kommandos fürs Engine");
+    assert_eq!(list.cues()[1].status, CueStatus::Playing);
+
+    // Abgelaufen → GoTo startet erneut.
+    let id = list.cues()[1].id;
+    list.set_status(id, CueStatus::Completed).unwrap();
+    list.go_to_number("10").expect("GoTo 10 nach Ende");
+    assert_eq!(list.cues()[1].status, CueStatus::Playing);
+
+    // Läuft noch → Neustart statt nichts.
+    assert!(list.go_to_number("10").is_some());
+    assert_eq!(list.cues()[1].status, CueStatus::Playing);
+}

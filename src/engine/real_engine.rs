@@ -337,7 +337,14 @@ struct HeldFrame {
     layer: u32,
     surface: SurfaceGeometry,
     frame: Arc<VideoFrame>,
+    /// Spätestens dann loslassen (`None` = bis gestoppt oder ersetzt).
+    expires: Option<Duration>,
 }
+
+/// HTML-Cues halten ihr letztes Bild nach dem regulären Ende so lange, bis
+/// der nächste Inhalt auf demselben Layer ein Bild hat (neuer Browser braucht
+/// rund eine Sekunde) – höchstens aber so lange. Weiß → weiß ohne Schwarz.
+const HTML_HOLD_MAX: Duration = Duration::from_secs(3);
 
 /// Alte Cues, die gehen, sobald der neue ein Bild zeigt.
 struct DeferredStop {
@@ -1187,6 +1194,21 @@ impl RealMediaEngine {
         if !self.hold_on_end.remove(&cue_id) {
             return;
         }
+        self.hold_frame(cue_id, None);
+    }
+
+    /// Hält das letzte Bild eines HTML-Cues nach dem regulären Ende kurz
+    /// stehen (siehe [`HTML_HOLD_MAX`]); ein gewolltes Halten bleibt unbegrenzt.
+    fn hold_html_frame(&mut self, cue_id: Uuid) {
+        let expires = if self.hold_on_end.remove(&cue_id) {
+            None
+        } else {
+            Some(self.now() + HTML_HOLD_MAX)
+        };
+        self.hold_frame(cue_id, expires);
+    }
+
+    fn hold_frame(&mut self, cue_id: Uuid, expires: Option<Duration>) {
         let Some(playback) = self.active.get(&cue_id) else {
             return;
         };
@@ -1195,7 +1217,7 @@ impl RealMediaEngine {
         };
         if !matches!(
             playback.kind,
-            PlaybackKind::Video | PlaybackKind::SlideShow(_)
+            PlaybackKind::Video | PlaybackKind::SlideShow(_) | PlaybackKind::Html(_)
         ) {
             return;
         }
@@ -1222,8 +1244,10 @@ impl RealMediaEngine {
                 layer,
                 surface,
                 frame,
+                expires,
             },
         );
+        tracing::debug!(%cue_id, ?expires, "letztes Bild gehalten");
         self.emit(EngineEvent::FrameHeld { cue_id });
     }
 
@@ -1234,8 +1258,22 @@ impl RealMediaEngine {
         };
         self.compositor.mark_dirty(&held.stage);
         self.opacities.lock().unwrap().remove(&cue_id);
+        tracing::debug!(%cue_id, "gehaltenes Bild losgelassen");
         self.emit(EngineEvent::HoldEnded { cue_id });
         true
+    }
+
+    /// Befristete Standbilder (HTML-Übergang) nach Ablauf loslassen.
+    fn release_expired_holds(&mut self, now: Duration) {
+        let expired: Vec<Uuid> = self
+            .held
+            .iter()
+            .filter(|(_, held)| held.expires.is_some_and(|until| now >= until))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in expired {
+            self.release_held(id);
+        }
     }
 
     /// Ein laufendes Bild auf demselben Layer löst das Standbild ab.
@@ -3178,6 +3216,8 @@ impl MediaEngine for RealMediaEngine {
                 let _ = self.handle(EngineCommand::Stop { cue_id });
                 continue;
             }
+            // Letztes Bild kurz halten, bis der nächste Inhalt da ist.
+            self.hold_html_frame(cue_id);
             self.html.remove(&cue_id);
             if let Some(playback) = self.active.remove(&cue_id) {
                 self.frames.lock().unwrap().remove(&cue_id);
@@ -3271,6 +3311,7 @@ impl MediaEngine for RealMediaEngine {
         }
 
         self.tick_deferred_stops(now);
+        self.release_expired_holds(now);
         self.release_covered_holds();
         self.pause_chasing_when_timecode_stops(now);
 
