@@ -82,12 +82,13 @@ pub mod pattern;
 pub mod real_engine;
 pub mod route_renderer;
 pub mod slide_fx;
+pub mod timecode_hw;
 pub mod video_backend;
 pub mod waveform;
 pub mod webview_backend;
 
 pub use clock::{Clock, RealClock, VirtualClock};
-pub use command::EngineCommand;
+pub use command::{EngineCommand, PreloadItem};
 pub use frame::{
     new_frame_store, new_opacity_store, new_route_frame_store, new_stage_frame_store, FrameStore,
     OpacityStore, StageFrameStore, VideoFrame,

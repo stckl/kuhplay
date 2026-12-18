@@ -44,6 +44,7 @@ use std::time::{Duration, Instant};
 use egui::Key;
 use uuid::Uuid;
 
+use crate::core::timecode_io::with_fps;
 use crate::core::{
     cue_type_for_file, default_routes_for_displays, CartManager, Cue, CueStatus, CueType,
     DeviceRef, DisplayRefInfo, DropPlace, GroupMode, LoopMode, OutputRoute, Region, RouteManager,
@@ -199,7 +200,12 @@ pub struct ShowApp {
     /// Länge noch nicht gespielter Medien (für die Anzeige von Anfang an).
     probed_durations: crate::engine::media_probe::MediaDurations,
     /// Zuletzt vorgeladener Standby-Video-Cue (Cue + Datei).
-    preloaded_standby: Option<(Uuid, String)>,
+    /// Zuletzt an die Engine gesendete Vorlade-Menge.
+    preload_sent: Vec<crate::engine::PreloadItem>,
+    /// Cue-IDs daraus (Anzeige „lädt").
+    preload_wanted: HashSet<Uuid>,
+    /// Per Load-Cue festgehaltene Cues (bis sie starten oder Unload kommt).
+    pinned_loads: HashSet<Uuid>,
     /// Felddefinitionen der HTML-Templates (aus den Template-Dateien gelesen).
     template_schemas: crate::core::html_template::TemplateSchemaCache,
     /// Zwischenablage für „Copy/Paste Cue Properties" (JSON der Cue-Felder).
@@ -229,7 +235,7 @@ pub struct ShowApp {
     pub routes: RouteManager,
     /// Offen gehaltene Stage-Vorschau-Fenster („Stage Window").
     pub stage_windows: HashSet<String>,
-    /// Per Esc von Hand geschlossene Device-Ausgaben (bis zum naechsten
+    /// Von Hand (× im Fenster) geschlossene Device-Ausgaben (bis zum naechsten
     /// Moduswechsel; Display-ID).
     pub(super) closed_device_outputs:
         std::sync::Arc<std::sync::Mutex<std::collections::HashSet<u32>>>,
@@ -259,8 +265,43 @@ pub struct ShowApp {
     last_workspace_json: String,
     /// Aktuelle Video-Ausgabe.
     pub output_mode: OutputMode,
+    /// In der Show gespeicherte Video-Ausgabe (vom Operator gewählt). Kann
+    /// von `output_mode` abweichen, wenn beim Start nur ein Display da ist.
+    show_output_mode: Option<OutputMode>,
+    /// Esc im Vollbild-Ausgabefenster: Panic für die App anfordern (das
+    /// Fenster hat eigenen Tastaturfokus, die Hotkeys der App sehen es nicht).
+    pub(super) output_panic_requests: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// DMX-Fernsteuerung (mit der Show gespeichert).
+    pub dmx_remote: crate::core::DmxRemoteConfig,
+    /// Laufender DMX-Empfang (passend zu `dmx_remote`).
+    dmx_input: Option<crate::remote::dmx_in::DmxInput>,
+    /// Wertet die DMX-Pakete aus (Flanken, erstes Paket).
+    pub(super) dmx_mapper: crate::core::DmxMapper,
+    /// Letztes DMX-Paket: Absender + Zeit (Anzeige „empfängt").
+    pub(super) dmx_last_packet: Option<(std::net::SocketAddr, Instant)>,
+    /// Fehler beim Start des DMX-Empfangs (z. B. Port belegt) samt der
+    /// Einstellung, mit der er auftrat (erst nach einer Änderung neu versuchen).
+    pub(super) dmx_error: Option<(String, (crate::core::DmxProtocol, u16))>,
+    /// ⇧Esc im Vollbild-Ausgabefenster: Vollbild verlassen.
+    pub(super) output_leave_requests: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Zuletzt empfangener externer Timecode + Empfangszeit (Remote-Status).
     last_timecode: Option<(crate::core::Timecode, Instant)>,
+    /// Quelle des zuletzt empfangenen Timecodes (Anzeige im Footer).
+    pub(super) last_timecode_source: Option<crate::engine::timecode_hw::TimecodeSource>,
+    /// Zuletzt empfangener externer Timecode (LTC/MTC/OSC) – für „Follow
+    /// generator" (der Generator springt nur ein, wenn extern nichts kommt).
+    last_external_timecode: Option<Instant>,
+    /// Timecode-Einstellungen (mit der Show gespeichert).
+    pub timecode: crate::core::TimecodeConfig,
+    /// Uhr des Timecode-Generators (geteilt mit den Ausgängen).
+    pub(super) tc_clock: crate::engine::timecode_hw::SharedClock,
+    /// Laufende Timecode-Ausgänge + die Einstellung, mit der sie liefen.
+    tc_outputs: Option<(crate::engine::timecode_hw::TimecodeOutputs, String)>,
+    /// Laufender Timecode-Eingang + Einstellung; Fehler beim Öffnen.
+    tc_inputs: Option<(Option<crate::engine::timecode_hw::TimecodeInputs>, String)>,
+    pub(super) tc_input_error: Option<String>,
+    /// Zuletzt an die Cues weitergegebener Generator-Frame (Follow generator).
+    last_generator_frame: Option<u64>,
     /// Von Hand geschlossene Vorschau-Fenster (bis zum nächsten Moduswechsel).
     pub(super) closed_previews: std::sync::Arc<std::sync::Mutex<HashSet<Uuid>>>,
     /// macOS-Menüleiste; `None` = egui-Menüleiste (auch in Headless-Tests).
@@ -441,17 +482,9 @@ fn merge_json<T: serde::Serialize + serde::de::DeserializeOwned>(
     serde_json::from_value(merged).map_err(|e| format!("Invalid value: {e}"))
 }
 
-/// Wohin Stages ausgegeben werden.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum OutputMode {
-    /// Keine automatische Ausgabe; einzelne Stages lassen sich von Hand öffnen.
-    #[default]
-    Off,
-    /// Ein Vorschau-Fenster pro Screen (Arbeit an einem einzelnen Display).
-    Preview,
-    /// Vollbild auf den Displays.
-    Displays,
-}
+/// Wohin Stages ausgegeben werden (Definition im Core, weil sie mit der
+/// Show gespeichert wird).
+pub use crate::core::OutputMode;
 
 /// Ausgabegeräte für die Audio-Seite der Workspace Settings.
 pub(super) struct AudioDeviceList {
@@ -621,7 +654,9 @@ impl ShowApp {
             holding: HashSet::new(),
             probed_durations: Default::default(),
             template_schemas: Default::default(),
-            preloaded_standby: None,
+            preload_sent: Vec::new(),
+            preload_wanted: HashSet::new(),
+            pinned_loads: HashSet::new(),
             properties_clipboard: None,
             banked: HashMap::new(),
             prewait_started: HashMap::new(),
@@ -646,7 +681,25 @@ impl ShowApp {
             ctrl_click_active: false,
             last_workspace_json: String::new(),
             output_mode: OutputMode::Off,
+            show_output_mode: None,
+            output_panic_requests: Default::default(),
+            output_leave_requests: Default::default(),
+            dmx_remote: Default::default(),
+            dmx_input: None,
+            dmx_mapper: Default::default(),
+            dmx_last_packet: None,
+            dmx_error: None,
             last_timecode: None,
+            last_timecode_source: None,
+            last_external_timecode: None,
+            timecode: Default::default(),
+            tc_clock: std::sync::Arc::new(std::sync::Mutex::new(crate::core::TimecodeClock::new(
+                crate::core::TimecodeConfig::default().gen_start,
+            ))),
+            tc_outputs: None,
+            tc_inputs: None,
+            tc_input_error: None,
+            last_generator_frame: None,
             closed_previews: Default::default(),
             #[cfg(target_os = "macos")]
             native_menu: None,
@@ -1049,17 +1102,54 @@ impl ShowApp {
     /// sonst die App selbst verdecken wuerde. Das Default-Routing (pro
     /// Display eine Route, Stage 1 mit Region auf dem ersten Display)
     /// liefert bereits ein Bild.
+    ///
+    /// Hat die Show eine Ausgabe gespeichert, gilt diese (Vollbild bleibt
+    /// Vollbild) – nur ohne zweites Display wird aus Vollbild die Vorschau,
+    /// gespeichert bleibt trotzdem „Displays".
     pub fn apply_startup_output(&mut self) {
-        if self.displays.len() <= 1 {
-            self.set_output_mode(OutputMode::Preview);
+        match self.show_output_mode {
+            Some(mode) => self.apply_saved_output_mode(mode),
+            None if self.displays.len() <= 1 => self.apply_output_mode(OutputMode::Preview),
+            None => {}
         }
+    }
+
+    /// Gespeicherte Ausgabe übernehmen (Vollbild nur mit mehr als einem
+    /// Display, sonst verdeckt es die App).
+    fn apply_saved_output_mode(&mut self, mode: OutputMode) {
+        let mode = if mode == OutputMode::Displays && self.displays.len() <= 1 {
+            OutputMode::Preview
+        } else {
+            mode
+        };
+        self.apply_output_mode(mode);
+    }
+
+    /// In der Show gespeicherte Ausgabe (`None` = ältere Show ohne Angabe).
+    pub fn saved_output_mode(&self) -> Option<OutputMode> {
+        self.show_output_mode
     }
 
     /// Wechselt die Video-Ausgabe. „Displays" öffnet alle zugeordneten Stages
     /// Wechselt die Video-Ausgabe: `Displays` oeffnet randlose Fenster auf
     /// allen belegten Displays, `Preview` ein Vorschau-Fenster pro Stage.
     /// Ein Wechsel schliesst von Hand geschlossene Fenster wieder auf.
+    /// Die Wahl wird mit der Show gespeichert.
     pub fn set_output_mode(&mut self, mode: OutputMode) {
+        self.show_output_mode = Some(mode);
+        self.apply_output_mode(mode);
+    }
+
+    /// Vollbild-Ausgabe verlassen (⇧Esc): zurück in die Vorschau-Fenster.
+    /// Nur für diese Sitzung – die Show merkt sich weiter „Displays".
+    pub fn close_fullscreen_output(&mut self) {
+        if self.output_mode == OutputMode::Displays {
+            self.apply_output_mode(OutputMode::Preview);
+        }
+    }
+
+    /// Schaltet die Ausgabe um, ohne die gespeicherte Wahl zu ändern.
+    fn apply_output_mode(&mut self, mode: OutputMode) {
         self.output_mode = mode;
         self.closed_previews.lock().unwrap().clear();
         self.closed_device_outputs.lock().unwrap().clear();
@@ -1482,6 +1572,7 @@ impl ShowApp {
             "children",
             "parent_group",
             "group_iterations_done",
+            "jump_done",
         ];
         if let Some(cue) = self.carts.selected() {
             if let Ok(mut json) = serde_json::to_value(cue) {
@@ -1850,6 +1941,7 @@ impl ShowApp {
                     problems: self.problems_of(cue),
                     warnings: super::problems::cue_warnings(cue, self),
                     loaded: self.loaded_cues.contains(&cue.id),
+                    preloading: self.is_preloading(cue.id),
                     elapsed: self
                         .group_elapsed(cue)
                         .or_else(|| self.phase_elapsed_of(cue)),
@@ -1867,6 +1959,7 @@ impl ShowApp {
                         problems: self.problems_of(child),
                         warnings: super::problems::cue_warnings(child, self),
                         loaded: self.loaded_cues.contains(&child.id),
+                        preloading: self.is_preloading(child.id),
                         elapsed: self
                             .group_elapsed(child)
                             .or_else(|| self.phase_elapsed_of(child)),
@@ -1986,6 +2079,98 @@ impl ShowApp {
         for cmd in commands {
             self.handle_remote_command(cmd);
         }
+    }
+
+    /// DMX-Fernsteuerung: Empfang passend zur Konfiguration starten/stoppen,
+    /// neue Pakete auswerten und die Aktionen ausführen.
+    pub fn poll_dmx_remote(&mut self, ctx: &egui::Context) {
+        let cfg = &self.dmx_remote;
+        let wanted = cfg.enabled.then_some((cfg.protocol, cfg.universe));
+        let running = self.dmx_input.as_ref().map(|i| (i.protocol, i.universe));
+        let failed = self.dmx_error.as_ref().map(|(_, key)| *key);
+        if wanted != running && (wanted.is_none() || wanted != failed) {
+            self.dmx_input = None;
+            self.dmx_error = None;
+            self.dmx_last_packet = None;
+            self.dmx_mapper = Default::default();
+            if let Some((protocol, universe)) = wanted {
+                let repaint = ctx.clone();
+                match crate::remote::dmx_in::DmxInput::start(protocol, universe, move || {
+                    repaint.request_repaint();
+                }) {
+                    Ok(input) => self.dmx_input = Some(input),
+                    Err(err) => {
+                        tracing::error!(%err, "dmx-eingang konnte nicht starten");
+                        // Nicht jeden Frame neu versuchen: erst nach einer Änderung.
+                        self.dmx_error = Some((err, (protocol, universe)));
+                    }
+                }
+            }
+        }
+        let Some(input) = &self.dmx_input else {
+            return;
+        };
+        let frames = input.drain();
+        let mut actions = Vec::new();
+        for frame in frames {
+            self.dmx_last_packet = Some((frame.source, Instant::now()));
+            actions.extend(self.dmx_mapper.feed(&self.dmx_remote, &frame.data));
+        }
+        for action in actions {
+            self.apply_dmx_action(action);
+        }
+    }
+
+    /// Führt eine DMX-Aktion aus (öffentlich für Tests).
+    pub fn apply_dmx_action(&mut self, action: crate::core::DmxAction) {
+        use crate::core::DmxAction as A;
+        tracing::debug!(?action, "dmx");
+        match action {
+            A::Go => self.go_now(),
+            A::Panic => {
+                self.panic();
+                self.broadcast_remote_event(RemoteEvent::Panicked);
+            }
+            A::HardStop => self.panic_now(),
+            A::PauseAll => self.pause_all(),
+            A::ResumeAll => self.resume_all(),
+            A::ResetAll => self.reset_all(),
+            A::PlayheadPrev => {
+                let c = self.carts.cursor().saturating_sub(1);
+                self.carts.set_cursor(c);
+            }
+            A::PlayheadNext => self.carts.set_cursor(self.carts.cursor() + 1),
+            A::ResetCounters => {
+                for index in 0..self.carts.cart_count() {
+                    self.carts.cart_mut(index).reset_jump_counters();
+                }
+            }
+            A::SetPlayheadRow(row) => {
+                if row < self.carts.active().len() {
+                    self.carts.set_cursor(row);
+                }
+            }
+            A::GoRow(row) => self.go_row(row),
+        }
+        self.remote_dirty = true;
+    }
+
+    /// Spielt die Zeile `row` (0-basiert) des aktiven Carts wie ein GO von
+    /// dort: Playhead auf die Zeile, GO – die Liste läuft ab dort weiter.
+    /// Nicht vorhandene oder disarmed Zeilen tun nichts.
+    pub fn go_row(&mut self, row: usize) {
+        let armed = self
+            .carts
+            .active()
+            .cues()
+            .get(row)
+            .is_some_and(|cue| cue.is_armed);
+        if !armed {
+            tracing::warn!(row, "go row: zeile fehlt oder ist disarmed");
+            return;
+        }
+        self.carts.set_cursor(row);
+        self.go_now();
     }
 
     /// Übernimmt das Ergebnis des MIDI-Starts, sobald der Hintergrund-Thread
@@ -2326,6 +2511,7 @@ impl ShowApp {
             "children",
             "parent_group",
             "group_iterations_done",
+            "jump_done",
         ];
         let cue = self.carts.find_cue_any(id).ok_or("Cue not found.")?;
         let updated: Cue = merge_json(cue, changes, PROTECTED)?;
@@ -2664,6 +2850,7 @@ impl ShowApp {
                 display: tc.to_string(),
                 ms: tc.to_duration().as_millis() as u64,
                 fps: tc.fps.frames_per_second() as u32,
+                fps_label: tc.fps.label().to_string(),
                 age_ms: at.elapsed().as_millis() as u64,
             }));
         }
@@ -2697,14 +2884,228 @@ impl ShowApp {
     /// Engine injizieren (chasing Cues springen mit) und alle Timecode-Trigger-
     /// Cues feuern, deren Trigger ≤ tc ist („timecode trigger").
     pub fn receive_timecode(&mut self, tc: crate::core::Timecode) {
+        self.receive_timecode_from(tc, crate::engine::timecode_hw::TimecodeSource::Osc);
+    }
+
+    /// Wie [`Self::receive_timecode`], mit Quelle (LTC/MTC/OSC/Generator).
+    ///
+    /// **Chasing:** Cues, die ein Timecode-Trigger startet, hängen am
+    /// Timecode – Medien stehen an der Stelle, die zum Timecode gehört
+    /// (Start bei 03:00:00:00, bei 03:00:01:23 steht das Video auf 01:23),
+    /// Fades laufen nur noch die restliche Zeit. Springt der Timecode
+    /// zurück, stehen die Cues mit späterem Trigger wieder bereit.
+    pub fn receive_timecode_from(
+        &mut self,
+        tc: crate::core::Timecode,
+        source: crate::engine::timecode_hw::TimecodeSource,
+    ) {
+        use crate::engine::timecode_hw::TimecodeSource;
+        let previous = self.last_timecode.map(|(t, _)| t);
         self.last_timecode = Some((tc, Instant::now()));
-        let mut commands = vec![EngineCommand::InjectTimecode { tc }];
-        commands.extend(self.carts.receive_timecode(tc));
+        self.last_timecode_source = Some(source);
+        if source != TimecodeSource::Generator {
+            self.last_external_timecode = Some(Instant::now());
+        }
+        // Rücksprung um mehr als eine Sekunde: spätere Timecode-Cues zurück.
+        if previous.is_some_and(|p| p.label_seconds() > tc.label_seconds() + 1.0) {
+            self.rearm_timecode_cues_after(tc);
+        }
+        self.dispatch(vec![EngineCommand::InjectTimecode { tc }]);
+        // Timecode-Cues (Cue-Typ Timecode) im Ablauf.
+        let fired_start = self.latest_tc_cue_trigger(tc);
+        let mut commands = self.carts.receive_timecode(tc);
+        if let Some(start) = fired_start {
+            crate::core::timecode_io::chase_commands(&mut commands, start, tc, &self.carts);
+        }
         self.dispatch(commands);
-        // Timecode-Trigger pro Cue: feuert, wenn der Timecode erreicht ist.
-        self.fire_matching_triggers(
-            |t| matches!(t, crate::core::CueTrigger::Timecode(tt) if tt.to_duration() <= tc.to_duration()),
+        // Timecode-Trigger pro Cue (Inspector „Triggers").
+        let mut fire = Vec::new();
+        for ci in 0..self.carts.cart_count() {
+            for cue in self.carts.cart(ci).cues() {
+                if !cue.is_armed || cue.status != CueStatus::Standby {
+                    continue;
+                }
+                let start = cue.triggers.iter().find_map(|t| match t {
+                    crate::core::CueTrigger::Timecode(tt) if tc.reached(*tt) => Some(*tt),
+                    _ => None,
+                });
+                if let Some(start) = start {
+                    fire.push((ci, cue.id, start));
+                }
+            }
+        }
+        for (ci, id, start) in fire {
+            let mut cmds = self.carts.cart_mut(ci).trigger_id(id);
+            crate::core::timecode_io::chase_commands(&mut cmds, start, tc, &self.carts);
+            self.dispatch(cmds);
+        }
+    }
+
+    /// Spätester Trigger eines Timecode-Cues (Cue-Typ), der bei `tc` feuert.
+    fn latest_tc_cue_trigger(&self, tc: crate::core::Timecode) -> Option<crate::core::Timecode> {
+        (0..self.carts.cart_count())
+            .flat_map(|ci| self.carts.cart(ci).cues().iter())
+            .filter(|c| c.is_armed && c.status == CueStatus::Standby)
+            .filter_map(|c| c.tc_trigger)
+            .filter(|t| tc.reached(*t))
+            .max_by(|a, b| a.label_seconds().total_cmp(&b.label_seconds()))
+    }
+
+    /// Timecode sprang zurück: Cues, deren Timecode-Trigger nach `tc` liegt,
+    /// stoppen (falls sie laufen) und stehen wieder bereit.
+    fn rearm_timecode_cues_after(&mut self, tc: crate::core::Timecode) {
+        let mut ids = Vec::new();
+        for ci in 0..self.carts.cart_count() {
+            for cue in self.carts.cart(ci).cues() {
+                let later = cue
+                    .triggers
+                    .iter()
+                    .filter_map(|t| match t {
+                        crate::core::CueTrigger::Timecode(tt) => Some(*tt),
+                        _ => None,
+                    })
+                    .chain(cue.tc_trigger)
+                    .any(|t| !tc.reached(t));
+                if later && cue.status != CueStatus::Standby {
+                    ids.push((ci, cue.id));
+                }
+            }
+        }
+        for (ci, id) in ids {
+            let list = self.carts.cart_mut(ci);
+            let stops = list.stop_running(id);
+            if let Some(cue) = list.find_cue_mut(id) {
+                cue.reset_status_recursive();
+            }
+            self.dispatch(stops);
+        }
+    }
+
+    /// Timecode-Einstellungen übernehmen (Generator-Bildrate und Startwert).
+    pub fn set_timecode_config(&mut self, config: crate::core::TimecodeConfig) {
+        if let Ok(mut clock) = self.tc_clock.lock() {
+            if !clock.is_running()
+                && clock.base == with_fps(self.timecode.gen_start, clock.base.fps)
+            {
+                // Steht der Generator noch auf dem alten Startwert: neuen übernehmen.
+                clock.base = with_fps(config.gen_start, config.gen_fps);
+                clock.version += 1;
+            }
+            clock.set_fps(config.gen_fps, Instant::now());
+        }
+        self.timecode = config;
+    }
+
+    /// Generator steuern (Steuer-Cue oder Buttons).
+    pub fn timecode_action(&mut self, action: crate::core::TimecodeGenAction) {
+        let start = with_fps(self.timecode.gen_start, self.timecode.gen_fps);
+        if let Ok(mut clock) = self.tc_clock.lock() {
+            clock.apply(action, start, Instant::now());
+        }
+        self.last_generator_frame = None;
+        self.remote_dirty = true;
+    }
+
+    /// Aktueller Generator-Wert und ob er läuft.
+    pub fn generator_timecode(&self) -> (crate::core::Timecode, bool) {
+        self.tc_clock
+            .lock()
+            .map(|c| (c.at(Instant::now()), c.is_running()))
+            .unwrap_or_default()
+    }
+
+    /// Zuletzt empfangener Timecode, seine Quelle und wie alt er ist.
+    pub fn incoming_timecode(
+        &self,
+    ) -> Option<(
+        crate::core::Timecode,
+        Option<crate::engine::timecode_hw::TimecodeSource>,
+        Duration,
+    )> {
+        self.last_timecode
+            .map(|(tc, at)| (tc, self.last_timecode_source, at.elapsed()))
+    }
+
+    /// Fehler der Timecode-Ein-/Ausgänge (Anzeige in den Settings).
+    pub fn timecode_errors(&self) -> Vec<String> {
+        let mut errors: Vec<String> = self.tc_input_error.iter().cloned().collect();
+        if let Some((outputs, _)) = &self.tc_outputs {
+            errors.extend(outputs.errors.iter().cloned());
+        }
+        errors
+    }
+
+    /// Timecode-Geräte passend zur Einstellung öffnen, Eingänge abholen und
+    /// (Option) Cues dem eigenen Generator folgen lassen.
+    pub fn poll_timecode(&mut self, ctx: &egui::Context) {
+        use crate::engine::timecode_hw::{TimecodeInputs, TimecodeOutputs, TimecodeSource};
+        let cfg = self.timecode.clone();
+        let out_key = format!(
+            "{}|{:?}|{}|{}|{}|{:?}",
+            cfg.ltc_out,
+            cfg.ltc_out_device,
+            cfg.ltc_out_channel,
+            cfg.ltc_out_level_db,
+            cfg.mtc_out,
+            cfg.mtc_out_device
         );
+        let wants_out = cfg.ltc_out || cfg.mtc_out;
+        if self.tc_outputs.as_ref().map(|(_, k)| k.as_str())
+            != wants_out.then_some(out_key.as_str())
+        {
+            self.tc_outputs = None;
+            if wants_out {
+                let outputs = TimecodeOutputs::start(&cfg, self.tc_clock.clone());
+                self.tc_outputs = Some((outputs, out_key));
+            }
+        }
+        let in_key = format!(
+            "{:?}|{:?}|{}|{:?}|{:?}",
+            cfg.input, cfg.ltc_in_device, cfg.ltc_in_channel, cfg.mtc_in_device, cfg.input_fps
+        );
+        if self.tc_inputs.as_ref().map(|(_, k)| k.as_str()) != Some(in_key.as_str()) {
+            self.tc_inputs = None;
+            self.tc_input_error = None;
+            let repaint = ctx.clone();
+            let input = match TimecodeInputs::start(&cfg, move || repaint.request_repaint()) {
+                Ok(input) => input,
+                Err(err) => {
+                    tracing::error!(%err, "timecode-eingang konnte nicht starten");
+                    self.tc_input_error = Some(format!("Timecode in: {err}"));
+                    None
+                }
+            };
+            self.tc_inputs = Some((input, in_key));
+        }
+        let received = self
+            .tc_inputs
+            .as_ref()
+            .and_then(|(i, _)| i.as_ref())
+            .map(|i| i.drain())
+            .unwrap_or_default();
+        // Nur der neueste Wert zählt (alle 40 ms einer; ältere sind überholt).
+        if let Some((tc, source)) = received.last().copied() {
+            self.receive_timecode_from(tc, source);
+        }
+        let (gen_tc, gen_running) = self.generator_timecode();
+        let external_recent = self
+            .last_external_timecode
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(500));
+        if cfg.follow_generator
+            && gen_running
+            && !external_recent
+            && self.last_generator_frame != Some(gen_tc.frames)
+        {
+            self.last_generator_frame = Some(gen_tc.frames);
+            self.receive_timecode_from(gen_tc, TimecodeSource::Generator);
+        }
+        // Uhren im Footer laufen lassen.
+        let incoming_recent = self
+            .last_timecode
+            .is_some_and(|(_, at)| at.elapsed() < Duration::from_secs(2));
+        if gen_running || incoming_recent {
+            ctx.request_repaint_after(Duration::from_millis(40));
+        }
     }
 
     /// Spult einen laufenden Cue an `position` (Active-Cues-Scrubber).
@@ -3158,6 +3559,9 @@ impl ShowApp {
             audio_patch: self.audio_patch.clone(),
             panic_duration_ms: self.panic_duration.as_millis() as u64,
             layouts: Some(self.mode_layouts()),
+            output_mode: self.show_output_mode,
+            dmx_remote: self.dmx_remote.clone(),
+            timecode: self.timecode.clone(),
         }
     }
 
@@ -3167,6 +3571,7 @@ impl ShowApp {
         fn settle(cue: &mut Cue) {
             cue.status = CueStatus::Standby;
             cue.group_iterations_done = 0;
+            cue.jump_done = 0;
             cue.children.iter_mut().for_each(settle);
         }
         let mut doc = self.show_document();
@@ -3238,6 +3643,7 @@ impl ShowApp {
         for index in 0..self.carts.cart_count() {
             for cue in self.carts.cart_mut(index).cues_mut() {
                 cue.reset_status_recursive();
+                cue.reset_jump_counters();
             }
         }
         // Stages + Screens übernehmen; bei leeren Defaults neu aufbauen.
@@ -3283,6 +3689,13 @@ impl ShowApp {
         let layout = self.layouts.get(self.show_mode);
         self.apply_panel_layout(layout);
         self.stage_windows.clear();
+        self.dmx_remote = doc.dmx_remote.clone();
+        self.set_timecode_config(doc.timecode.clone());
+        // Gespeicherte Ausgabe (Vollbild/Vorschau/Off) wiederherstellen.
+        self.show_output_mode = doc.output_mode;
+        if let Some(mode) = doc.output_mode {
+            self.apply_saved_output_mode(mode);
+        }
         // Alle Stages an die Engine melden.
         for stage in self.stages.stages().to_vec() {
             self.configure_stage(stage);
@@ -3306,6 +3719,9 @@ impl ShowApp {
         self.screens = ScreenManager::from_displays(&self.displays);
         self.setup_default_routes();
         self.stage_windows.clear();
+        self.show_output_mode = None;
+        self.dmx_remote = Default::default();
+        self.set_timecode_config(Default::default());
         // Default-Stages an die Engine melden.
         for stage in self.stages.stages().to_vec() {
             self.configure_stage(stage);
@@ -3522,6 +3938,55 @@ impl ShowApp {
     /// aus Video-Commands entfernt (siehe [`Self::apply_audition`]).
     pub fn dispatch(&mut self, commands: Vec<EngineCommand>) {
         for command in commands {
+            // Timecode-Generator gehört der App, nicht der Engine.
+            if let EngineCommand::TimecodeGenerator { action } = command {
+                self.timecode_action(action);
+                continue;
+            }
+            // Load/Unload: die App führt die Vorlade-Menge (Load-Cues halten
+            // ihre Ziele samt Gruppen-Kindern mit Startposition und Routing
+            // fest, siehe `update_preloads`).
+            match &command {
+                EngineCommand::Load { cue_id, .. } => {
+                    let targets: Vec<Uuid> = self
+                        .carts
+                        .find_cue_any(*cue_id)
+                        .map(|c| {
+                            media_items_of(c, false)
+                                .into_iter()
+                                .map(|(i, _)| i.cue_id)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if !targets.is_empty() {
+                        self.pinned_loads.extend(targets);
+                        continue;
+                    }
+                }
+                EngineCommand::Unload { cue_id } => {
+                    match cue_id {
+                        Some(id) => {
+                            let ids: Vec<Uuid> = self
+                                .carts
+                                .find_cue_any(*id)
+                                .map(|c| {
+                                    media_items_of(c, false)
+                                        .into_iter()
+                                        .map(|(i, _)| i.cue_id)
+                                        .collect()
+                                })
+                                .unwrap_or_else(|| vec![*id]);
+                            for id in ids {
+                                self.pinned_loads.remove(&id);
+                            }
+                        }
+                        None => self.pinned_loads.clear(),
+                    }
+                    // Danach neu abgleichen (der Playhead-Bereich lädt wieder).
+                    self.preload_sent.clear();
+                }
+                _ => {}
+            }
             let command = self.apply_audition(command);
             // Fades melden kein `Started` (keine Pre-Wait-Phase in der
             // Engine) – Startzeit hier setzen, sonst fehlt die Restzeit.
@@ -3717,26 +4182,181 @@ impl ShowApp {
         (0..self.carts.cart_count()).any(|i| self.carts.cart(i).running_count() > 0)
     }
 
-    /// Lädt den Video-Cue unter dem Playhead vor (ffmpeg pausiert, erstes
-    /// Bild bereit) – beim GO startet das Video ohne Schwarz. Nur bei
-    /// Änderung des Standby-Cues bzw. seiner Datei.
-    pub fn preload_standby_video(&mut self) {
-        let want = self
-            .carts
-            .active()
-            .standby()
-            .filter(|c| c.cue_type == CueType::Video && c.slices.is_empty())
-            .and_then(|c| Some((c.id, c.target_path.clone()?)));
-        if want == self.preloaded_standby {
+    /// Hält die Medien der nächsten Cues startbereit, damit sie beim GO ohne
+    /// Ladeverzögerung loslaufen (Video: ffmpeg pausiert auf dem ersten
+    /// Bild; Audio/Tonspur: Datei offen, Anfang dekodiert). Vorgeladen wird:
+    ///
+    /// 1. Load-Cues und Cues mit „Keep Preloaded" (immer, ohne Obergrenze),
+    /// 2. Cues, deren Timecode- oder Uhrzeit-Trigger in den nächsten
+    ///    [`PRELOAD_TRIGGER_AHEAD`] fällig wird,
+    /// 3. die nächsten [`PRELOAD_GOS`] GOs ab dem Playhead – mit allen
+    ///    Medien darin (Gruppen-Kinder, Auto-Continue-/Follow-Ketten).
+    ///
+    /// Punkt 2 und 3 sind begrenzt ([`PRELOAD_MAX_VIDEO`] /
+    /// [`PRELOAD_MAX_AUDIO`]); alles andere wird freigegeben, lange
+    /// Cuelists belegen also keinen Speicher.
+    pub fn update_preloads(&mut self) {
+        let items = self.wanted_preloads();
+        if items == self.preload_sent {
             return;
         }
-        if let Some((cue_id, path)) = &want {
-            self.dispatch(vec![EngineCommand::PreloadNext {
-                cue_id: *cue_id,
-                path: path.clone(),
-            }]);
+        self.preload_wanted = items.iter().map(|i| i.cue_id).collect();
+        self.preload_sent = items.clone();
+        self.dispatch(vec![EngineCommand::Preload { items }]);
+    }
+
+    /// Die Menge der Cues, die gerade vorgeladen sein sollen (siehe
+    /// [`Self::update_preloads`]).
+    pub fn wanted_preloads(&self) -> Vec<crate::engine::PreloadItem> {
+        use crate::core::CueTrigger;
+        let mut items: Vec<crate::engine::PreloadItem> = Vec::new();
+        let mut seen: HashSet<Uuid> = HashSet::new();
+        let (mut videos, mut audios) = (0usize, 0usize);
+        // `limited`: zählt gegen die Obergrenze; Rückgabe false = voll.
+        // `limited`: zählt gegen die Obergrenze (automatisch). Automatisch
+        // überspringt Cues mit Vorladen „Off"; Load-Cues laden sie trotzdem.
+        let mut add = |cue: &Cue, limited: bool| -> bool {
+            let found = if limited {
+                preload_items_of(cue)
+            } else {
+                media_items_of(cue, false)
+            };
+            for (item, video) in found {
+                if seen.contains(&item.cue_id) {
+                    continue;
+                }
+                if limited {
+                    let (count, max) = if video {
+                        (&mut videos, PRELOAD_MAX_VIDEO)
+                    } else {
+                        (&mut audios, PRELOAD_MAX_AUDIO)
+                    };
+                    if *count >= max {
+                        continue;
+                    }
+                    *count += 1;
+                }
+                seen.insert(item.cue_id);
+                items.push(item);
+            }
+            videos < PRELOAD_MAX_VIDEO || audios < PRELOAD_MAX_AUDIO
+        };
+        let idle = |c: &Cue| c.is_armed && !c.status.is_active();
+
+        // 1. Ausdrücklich festgehalten: Vorladen „Always" und Load-Cues.
+        for ci in 0..self.carts.cart_count() {
+            for cue in self.carts.cart(ci).cues() {
+                let mut stack = vec![cue];
+                while let Some(c) = stack.pop() {
+                    stack.extend(c.children.iter());
+                    if c.status.is_active() {
+                        continue;
+                    }
+                    if self.pinned_loads.contains(&c.id) {
+                        add(c, false);
+                    } else if c.preload == crate::core::PreloadMode::Always {
+                        for (item, _) in preload_items_of(c) {
+                            if let Some(media) = self.carts.find_cue_any(item.cue_id) {
+                                add(media, false);
+                            }
+                        }
+                    }
+                }
+            }
         }
-        self.preloaded_standby = want;
+
+        // 2. Trigger, die als Nächstes fällig werden. Timecode: steht er,
+        //    ist der nächste Trigger-Zeitpunkt (alle Cues darauf) bereit,
+        //    sobald er losläuft; läuft er, zusätzlich alles in den nächsten
+        //    PRELOAD_TRIGGER_AHEAD. Uhrzeit-Trigger: im selben Vorlauf.
+        let timecode = self.timecode_reference();
+        let wall_now = std::time::SystemTime::now();
+        let mut tc_cues: Vec<(f64, &Cue)> = Vec::new();
+        for ci in 0..self.carts.cart_count() {
+            for cue in self.carts.cart(ci).cues() {
+                if !idle(cue) {
+                    continue;
+                }
+                for trigger in &cue.triggers {
+                    match trigger {
+                        CueTrigger::Timecode(at) => {
+                            if let Some((now, _)) = timecode.filter(|(now, _)| !now.reached(*at)) {
+                                tc_cues.push((at.label_seconds() - now.label_seconds(), cue));
+                            }
+                        }
+                        CueTrigger::Clock(ct) => {
+                            if ct
+                                .next_after(wall_now)
+                                .is_some_and(|at| at <= wall_now + PRELOAD_TRIGGER_AHEAD)
+                            {
+                                add(cue, true);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        tc_cues.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let next_at = tc_cues.first().map(|(ahead, _)| *ahead);
+        let running = timecode.is_some_and(|(_, running)| running);
+        let window = PRELOAD_TRIGGER_AHEAD.as_secs_f64();
+        for (ahead, cue) in tc_cues {
+            // Gleicher Zeitpunkt wie der nächste (auf ~1 Frame genau) oder,
+            // bei laufendem Timecode, im Vorlauf.
+            let is_next = next_at.is_some_and(|n| ahead - n < 0.02);
+            if is_next || (running && ahead <= window) {
+                add(cue, true);
+            } else {
+                break;
+            }
+        }
+
+        // 3. Die nächsten GOs ab dem Playhead.
+        let list = self.carts.active();
+        let mut gos = 0;
+        let mut chained = false;
+        for cue in list.cues().iter().skip(list.cursor()) {
+            if !idle(cue) {
+                chained = false;
+                continue;
+            }
+            if !chained {
+                if gos == PRELOAD_GOS {
+                    break;
+                }
+                gos += 1;
+            }
+            if !add(cue, true) {
+                break;
+            }
+            // Auto-Continue/-Follow: der nächste Cue gehört zum selben GO.
+            chained = cue.continue_mode != crate::core::ContinueMode::Off;
+        }
+        items
+    }
+
+    /// Wo der Timecode für die Trigger gerade steht und ob er läuft:
+    /// eingehender Timecode (läuft, wenn in der letzten Sekunde empfangen;
+    /// hochgerechnet auf jetzt), sonst der Generator, wenn die Cues ihm
+    /// folgen, sonst der zuletzt empfangene Wert (steht).
+    pub fn timecode_reference(&self) -> Option<(crate::core::Timecode, bool)> {
+        if let Some((tc, at)) = self.last_timecode {
+            let age = at.elapsed();
+            if age < Duration::from_secs(1) {
+                let ahead = crate::core::Timecode::from_duration(age, tc.fps);
+                return Some((tc.add_frames(ahead.frames), true));
+            }
+        }
+        if self.timecode.follow_generator {
+            return Some(self.generator_timecode());
+        }
+        self.last_timecode.map(|(tc, _)| (tc, false))
+    }
+
+    /// Lädt der Cue gerade vor (angefordert, noch nicht bereit)?
+    pub fn is_preloading(&self, cue_id: Uuid) -> bool {
+        self.preload_wanted.contains(&cue_id) && !self.loaded_cues.contains(&cue_id)
     }
 
     /// Feuert Clock-Trigger (Datum+Uhrzeit one-shot; Uhrzeit+Wochentage
@@ -3833,13 +4453,10 @@ impl ShowApp {
             }
             if let EngineEvent::Unloaded { cue_id } = &event {
                 self.loaded_cues.remove(cue_id);
-                if self
-                    .preloaded_standby
-                    .as_ref()
-                    .is_some_and(|(id, _)| id == cue_id)
-                {
-                    self.preloaded_standby = None;
-                }
+            }
+            // Ein Load-Cue hält nur bis zum Start fest (wie QLab).
+            if let EngineEvent::Started { cue_id, .. } = &event {
+                self.pinned_loads.remove(cue_id);
             }
             match event {
                 EngineEvent::Started { cue_id, duration } => {
@@ -4123,19 +4740,26 @@ impl ShowApp {
                 if !i.key_pressed(key) || !sc.matches(key, &i.modifiers) {
                     continue;
                 }
+                // Esc wie in QLab: einmal = Panic, zweimal = harter Stopp.
+                // Eine gehaltene Taste (Auto-Repeat) ist kein zweites Drücken.
+                if key == Key::Escape && !fresh_press(i, key) {
+                    continue;
+                }
                 matched.push(sc.action);
             }
         });
-        // Bei aktiver Device-Ausgabe beendet Esc die Vollbild-Ausgabe statt
-        // Panic: Die Ausgabe liegt über allem, sonst käme man nicht mehr
-        // zurück (Esc im Ausgabefenster selbst schließt es ebenfalls).
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape))
-            && self.output_mode == OutputMode::Displays
-            && !text_input
+        // Esc im Vollbild-Ausgabefenster (eigener Fokus) zählt wie Esc hier.
+        let output_panics = self
+            .output_panic_requests
+            .swap(0, std::sync::atomic::Ordering::Relaxed);
+        for _ in 0..output_panics {
+            self.panic();
+        }
+        if self
+            .output_leave_requests
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
         {
-            self.set_output_mode(OutputMode::Off);
-            // PanicAll (Esc) in diesem Fall nicht zusätzlich auslösen.
-            matched.retain(|a| !matches!(a, ShortcutAction::PanicAll));
+            self.close_fullscreen_output();
         }
         let mut consume_space = false;
         for action in matched {
@@ -4159,6 +4783,13 @@ impl ShowApp {
                         continue;
                     }
                     self.panic();
+                }
+                // ⇧Esc: Vollbild-Ausgabe verlassen (Esc selbst ist immer Panic).
+                ShortcutAction::CloseOutput => {
+                    if text_input {
+                        continue;
+                    }
+                    self.close_fullscreen_output();
                 }
                 // Nackte Klammern: Pause All / Resume All –
                 // nicht während Texteingabe.
@@ -4650,8 +5281,10 @@ impl eframe::App for ShowApp {
         self.flush_data_edits();
         self.sync_group_clocks();
         self.fade_out_ending_groups();
-        self.preload_standby_video();
+        self.update_preloads();
         self.poll_remote_commands();
+        self.poll_dmx_remote(ctx);
+        self.poll_timecode(ctx);
         self.handle_hotkeys(ctx);
 
         // Datei-Drop aus dem Finder (docs/TODO-offen.md Phase 6): Audio-/Video-/
@@ -4810,4 +5443,61 @@ impl GroupClock {
             _ => {}
         }
     }
+}
+
+/// Wie viele GOs ab dem Playhead vorgeladen werden.
+pub const PRELOAD_GOS: usize = 3;
+/// Höchstens so viele Videos automatisch vorladen (je ein ffmpeg-Prozess).
+pub const PRELOAD_MAX_VIDEO: usize = 4;
+/// Höchstens so viele Audio-Cues automatisch vorladen (je ~2 s Puffer).
+pub const PRELOAD_MAX_AUDIO: usize = 16;
+/// Timecode- und Uhrzeit-Trigger so lange vorher vorladen.
+pub const PRELOAD_TRIGGER_AHEAD: Duration = Duration::from_secs(10);
+
+/// Automatisch vorladbare Medien eines Cues (er selbst oder die scharfen
+/// Kinder einer Gruppe, rekursiv) mit Startposition und Routing; `true` =
+/// Video. Cues (und Gruppen samt Inhalt) mit Vorladen „Off" fehlen, ebenso
+/// chasende Cues (Timecode-In), die an wechselnder Stelle starten.
+pub fn preload_items_of(cue: &Cue) -> Vec<(crate::engine::PreloadItem, bool)> {
+    media_items_of(cue, true)
+}
+
+/// Wie [`preload_items_of`]; `respect_off = false` nimmt auch Cues mit
+/// Vorladen „Off" (Load-Cue = ausdrücklicher Wunsch).
+pub fn media_items_of(cue: &Cue, respect_off: bool) -> Vec<(crate::engine::PreloadItem, bool)> {
+    let mut out = Vec::new();
+    let mut stack = vec![cue];
+    while let Some(c) = stack.pop() {
+        if respect_off && c.preload == crate::core::PreloadMode::Off {
+            continue;
+        }
+        match c.cue_type {
+            CueType::Audio | CueType::Video if c.timecode_in.is_none() => {
+                if let Some(path) = c.target_path.as_ref().filter(|p| !p.trim().is_empty()) {
+                    out.push((
+                        crate::engine::PreloadItem {
+                            cue_id: c.id,
+                            path: path.clone(),
+                            seek: c.slices.first().map(|s| s.start).unwrap_or_default(),
+                            route: c.route,
+                        },
+                        c.cue_type == CueType::Video,
+                    ));
+                }
+            }
+            CueType::Group => stack.extend(c.children.iter().rev().filter(|k| k.is_armed)),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Wurde `key` in diesem Frame neu gedrückt (kein Auto-Repeat)?
+fn fresh_press(input: &egui::InputState, key: egui::Key) -> bool {
+    input.events.iter().any(|e| {
+        matches!(
+            e,
+            egui::Event::Key { key: k, pressed: true, repeat: false, .. } if *k == key
+        )
+    })
 }

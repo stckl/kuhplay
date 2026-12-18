@@ -205,6 +205,78 @@ pub fn draw_basics(ui: &mut egui::Ui, app: &mut ShowApp) {
                     cue.control_action = action;
                 }
                 ui.end_row();
+
+                // Timecode Set: Zielwert des Generators.
+                if cue.control_action == ControlAction::TimecodeSet {
+                    theme::field_label(ui, "Set To");
+                    let fps = cue.timecode_value.map(|t| t.fps).unwrap_or_default();
+                    let id = ui.make_persistent_id(("tc_set_value", cue.id));
+                    let mut text =
+                        ui.ctx()
+                            .data(|d| d.get_temp::<String>(id))
+                            .unwrap_or_else(|| {
+                                cue.timecode_value
+                                    .map(|t| t.to_string())
+                                    .unwrap_or_default()
+                            });
+                    let response = ui.add(
+                        egui::TextEdit::singleline(&mut text)
+                            .hint_text("HH:MM:SS:FF")
+                            .desired_width(110.0)
+                            .font(egui::TextStyle::Monospace),
+                    );
+                    if response.changed() {
+                        ui.ctx().data_mut(|d| d.insert_temp(id, text.clone()));
+                    }
+                    if response.lost_focus() {
+                        if let Some(tc) = crate::core::Timecode::parse_hmsf(&text, fps) {
+                            cue.timecode_value = Some(tc);
+                        }
+                        ui.ctx().data_mut(|d| d.remove::<String>(id));
+                    }
+                    ui.end_row();
+                }
+
+                // Sprung mit Zähler: wie oft, Ziel gleich starten, Zählerstand.
+                if cue.control_action == ControlAction::Jump {
+                    theme::field_label(ui, "Jumps");
+                    ui.horizontal(|ui| {
+                        let mut endless = cue.jump_limit.is_none();
+                        let mut count = cue.jump_limit.unwrap_or(1).max(1);
+                        let before = (endless, count);
+                        ui.radio_value(&mut endless, false, "");
+                        ui.add_enabled(
+                            !endless,
+                            egui::DragValue::new(&mut count)
+                                .range(1..=9999)
+                                .suffix(" ×"),
+                        );
+                        ui.radio_value(&mut endless, true, "endless");
+                        if (endless, count) != before {
+                            cue.jump_limit = (!endless).then_some(count);
+                        }
+                    });
+                    ui.end_row();
+
+                    theme::field_label(ui, "Start Target");
+                    ui.checkbox(&mut cue.jump_start, "").on_hover_text(
+                        "On: jump and play the target (loop). Off: only move the playhead there.",
+                    );
+                    ui.end_row();
+
+                    theme::field_label(ui, "Counter");
+                    ui.horizontal(|ui| {
+                        ui.label(cue.jump_counter_label().unwrap_or_default());
+                        if ui
+                            .small_button("Reset")
+                            .on_hover_text("Start counting from 0 again")
+                            .clicked()
+                        {
+                            cue.jump_done = 0;
+                        }
+                    });
+                    ui.end_row();
+                }
             }
 
             // Group: Mode + Kinder (Basics).
@@ -293,6 +365,33 @@ pub fn draw_basics(ui: &mut egui::Ui, app: &mut ShowApp) {
                         .on_hover_text(
                             "The last frame stays until it is stopped or replaced on its layer",
                         );
+                }
+                if matches!(
+                    cue.cue_type,
+                    CueType::Audio | CueType::Video | CueType::Group
+                ) {
+                    ui.label("Preload:");
+                    egui::ComboBox::from_id_salt("cue_preload_combo")
+                        .selected_text(cue.preload.label())
+                        .width(72.0)
+                        .show_ui(ui, |ui| {
+                            use crate::core::PreloadMode;
+                            ui.selectable_value(&mut cue.preload, PreloadMode::Auto, "Auto")
+                                .on_hover_text(
+                                    "Ready before it is due (next GOs after the playhead, \
+                                     timecode and clock triggers), released afterwards",
+                                );
+                            ui.selectable_value(&mut cue.preload, PreloadMode::Always, "Always")
+                                .on_hover_text(
+                                    "Always ready to start without delay, also when started by \
+                                     DMX row, hotkey or OSC instead of the playhead",
+                                );
+                            ui.selectable_value(&mut cue.preload, PreloadMode::Off, "Off")
+                                .on_hover_text(
+                                    "Never preloaded automatically (loads when it starts; a Load \
+                                     cue still preloads it)",
+                                );
+                        });
                 }
             });
             if matches!(

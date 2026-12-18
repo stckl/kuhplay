@@ -364,6 +364,8 @@ pub struct MockMediaEngine<C: Clock = RealClock> {
     validate_paths: bool,
     /// Wenn `true`, schlägt jedes Play fehl (Treibersimulation).
     simulate_driver_failure: bool,
+    /// Automatisch vorgeladene Cues (`EngineCommand::Preload`).
+    preloaded: std::collections::HashSet<Uuid>,
 }
 
 impl<C: Clock> MockMediaEngine<C> {
@@ -377,6 +379,7 @@ impl<C: Clock> MockMediaEngine<C> {
             chasing: HashMap::new(),
             stages: HashMap::new(),
             html: HashMap::new(),
+            preloaded: Default::default(),
             events,
             validate_paths: false,
             simulate_driver_failure: false,
@@ -538,7 +541,9 @@ impl<C: Clock> MockMediaEngine<C> {
             if playback.started_at.is_none() || playback.finished_at.is_some() {
                 continue;
             }
-            let target = tc.to_duration().saturating_sub(offset.to_duration());
+            let target = tc
+                .to_duration()
+                .saturating_sub(offset.with_fps(tc.fps).to_duration());
             let current = playback.media_position(now);
             // Exakter Vergleich in Nanosekunden (Duration) – f64 wäre bei
             // genau einem Frame Toleranz durch Rundung unzuverlässig.
@@ -882,7 +887,33 @@ impl<C: Clock> MediaEngine for MockMediaEngine<C> {
                     self.emit(EngineEvent::Loaded { cue_id });
                 }
             }
+            EngineCommand::Preload { items } => {
+                let keep: std::collections::HashSet<Uuid> =
+                    items.iter().map(|i| i.cue_id).collect();
+                let mut gone: Vec<Uuid> = self.preloaded.difference(&keep).copied().collect();
+                gone.sort();
+                for cue_id in gone {
+                    self.preloaded.remove(&cue_id);
+                    self.emit(EngineEvent::Unloaded { cue_id });
+                }
+                for item in items {
+                    if !self.preloaded.contains(&item.cue_id)
+                        && self.validate_media(item.cue_id, &Some(item.path))
+                    {
+                        self.preloaded.insert(item.cue_id);
+                        self.emit(EngineEvent::Loaded {
+                            cue_id: item.cue_id,
+                        });
+                    }
+                }
+            }
             EngineCommand::Unload { cue_id } => {
+                match cue_id {
+                    Some(id) => {
+                        self.preloaded.remove(&id);
+                    }
+                    None => self.preloaded.clear(),
+                }
                 debug!(?cue_id, "unload (nothing cached in the mock)");
                 if let Some(cue_id) = cue_id {
                     self.emit(EngineEvent::Unloaded { cue_id });
@@ -1187,6 +1218,7 @@ impl<C: Clock> MediaEngine for MockMediaEngine<C> {
             } => {
                 debug!(%cue_id, %host, port, %path, "http post (mock)");
             }
+            EngineCommand::TimecodeGenerator { .. } => {}
             EngineCommand::Ping(n) => {
                 self.emit(EngineEvent::Pong(n));
             }

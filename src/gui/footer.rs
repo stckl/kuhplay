@@ -69,6 +69,7 @@ pub fn draw(ui: &mut egui::Ui, app: &mut ShowApp) {
         ) {
             app.ui.toolbar_visible = !app.ui.toolbar_visible;
         }
+        timecode_clocks(ui, app);
         // Warnungs-Indikator (Anzahl kaputter Cues) – F1.4: rechts im Footer.
         let broken = app.broken_count();
         // Fehleranzeige (nicht-blockierend): Warn-Icon + gekürzte Meldung +
@@ -241,4 +242,83 @@ fn warning(ui: &mut egui::Ui, text: &str) -> egui::Response {
         palette::ERROR,
     );
     response
+}
+
+/// Timecode-Uhren: eingehend (Quelle, grün solange er läuft) und der eigene
+/// Generator (▶ läuft / ■ steht). Klick öffnet die Timecode-Einstellungen.
+fn timecode_clocks(ui: &mut egui::Ui, app: &mut ShowApp) {
+    use crate::core::TimecodeInput;
+    let mut open_settings = false;
+    let incoming = app.incoming_timecode();
+    if app.timecode.input != TimecodeInput::Off || incoming.is_some() {
+        ui.separator();
+        let (text, color, hover) = match incoming {
+            Some((tc, source, age)) => {
+                let live = age < std::time::Duration::from_millis(500);
+                let label = source.map_or("", |s| s.label());
+                (
+                    format!("TC IN {tc} {label}"),
+                    if live {
+                        palette::PLAYING
+                    } else {
+                        palette::TEXT_DIM
+                    },
+                    if live {
+                        "Incoming timecode is running".to_string()
+                    } else {
+                        format!("Incoming timecode stopped ({:.0} s ago)", age.as_secs_f32())
+                    },
+                )
+            }
+            None => (
+                "TC IN --:--:--:--".to_string(),
+                palette::TEXT_DIM,
+                "Waiting for timecode".to_string(),
+            ),
+        };
+        let response = ui
+            .add(
+                egui::Label::new(RichText::new(text).monospace().color(color))
+                    .sense(egui::Sense::click()),
+            )
+            .on_hover_text(hover);
+        open_settings |= response.clicked();
+    }
+    let cfg = &app.timecode;
+    let (gen_tc, running) = app.generator_timecode();
+    if cfg.ltc_out || cfg.mtc_out || cfg.follow_generator || running {
+        ui.separator();
+        let mut outs = Vec::new();
+        if cfg.ltc_out {
+            outs.push("LTC");
+        }
+        if cfg.mtc_out {
+            outs.push("MTC");
+        }
+        let text = format!(
+            "TC OUT {} {gen_tc} {}",
+            if running { "▶" } else { "■" },
+            outs.join("+")
+        );
+        let color = if running {
+            palette::ACCENT
+        } else {
+            palette::TEXT_DIM
+        };
+        let response = ui
+            .add(
+                egui::Label::new(RichText::new(text).monospace().color(color))
+                    .sense(egui::Sense::click()),
+            )
+            .on_hover_text(if running {
+                "Timecode generator running"
+            } else {
+                "Timecode generator stopped"
+            });
+        open_settings |= response.clicked();
+    }
+    if open_settings {
+        app.ui.workspace_settings_open = true;
+        app.ui.workspace_settings_page = super::workspace_settings::SettingsPage::Timecode;
+    }
 }

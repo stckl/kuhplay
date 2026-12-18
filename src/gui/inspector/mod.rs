@@ -350,6 +350,40 @@ pub(super) fn push_stage(
     }
 }
 
+/// Eingabefeld für einen Timecode-Wert (`HH:MM:SS:FF`, bei Drop-Frame `;`),
+/// übernimmt beim Verlassen; ungültige Eingaben (auch übersprungene
+/// Drop-Frame-Nummern) verwerfen. Rückgabe: geändert.
+pub(super) fn timecode_field(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash,
+    tc: &mut crate::core::Timecode,
+) -> bool {
+    let id = ui.make_persistent_id(salt);
+    let mut text = ui
+        .ctx()
+        .data(|d| d.get_temp::<String>(id))
+        .unwrap_or_else(|| tc.to_string());
+    let response = ui
+        .add(
+            egui::TextEdit::singleline(&mut text)
+                .desired_width(104.0)
+                .font(egui::TextStyle::Monospace),
+        )
+        .on_hover_text("HH:MM:SS:FF (drop frame: HH:MM:SS;FF)");
+    if response.changed() {
+        ui.ctx().data_mut(|d| d.insert_temp(id, text.clone()));
+    }
+    let mut changed = false;
+    if response.lost_focus() {
+        if let Some(parsed) = crate::core::Timecode::parse_hmsf(&text, tc.fps) {
+            changed = parsed != *tc;
+            *tc = parsed;
+        }
+        ui.ctx().data_mut(|d| d.remove::<String>(id));
+    }
+    changed
+}
+
 #[cfg(test)]
 mod json_highlight_tests {
     use super::json_layout_job;

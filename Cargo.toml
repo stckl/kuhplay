@@ -50,6 +50,9 @@ tower-http = { version = "0.6", features = ["fs", "cors"] }
 # Companion Plugin: TCP JSON-lines Protokoll (nutzt tokio::net)
 # OSC-Steuerung: UDP (rosc, pure Rust) – Netzwerk-Remote
 rosc = "0.10"
+# DMX-Fernsteuerung (Art-Net/sACN-Eingang): SO_REUSEADDR/PORT vor dem Bind,
+# damit KuhPlay den Port mit anderer Licht-Software teilen kann.
+socket2 = { version = "0.6", features = ["all"] }
 # MIDI-Steuerung: Controller-Input (midir; macOS CoreMIDI, Linux ALSA)
 midir = "0.11"
 

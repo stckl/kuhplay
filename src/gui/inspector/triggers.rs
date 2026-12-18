@@ -56,13 +56,8 @@ pub fn draw_triggers(ui: &mut egui::Ui, app: &mut ShowApp) {
             if let Some(tc) = &mut cue.timecode_in {
                 theme::field_label(ui, "Starts at");
                 ui.horizontal(|ui| {
-                    let mut at = tc.to_duration();
-                    if super::time_field(ui, &mut at)
-                        .on_hover_text("Timecode at which the media is at its start (00:00)")
-                        .changed()
-                    {
-                        *tc = Timecode::from_duration(at, tc.fps);
-                    }
+                    // Timecode, bei dem das Medium bei 00:00 steht.
+                    super::timecode_field(ui, "chase_starts_at", tc);
                     let mut fps = tc.fps;
                     egui::ComboBox::from_id_salt("timecode_fps_combo")
                         .selected_text(fps.label())
@@ -72,7 +67,7 @@ pub fn draw_triggers(ui: &mut egui::Ui, app: &mut ShowApp) {
                             }
                         });
                     if fps != tc.fps {
-                        *tc = Timecode::from_duration(tc.to_duration(), fps);
+                        *tc = tc.with_fps(fps);
                     }
                 });
                 ui.end_row();
@@ -175,10 +170,7 @@ fn draw_trigger_editor(
         }
         CueTrigger::Timecode(tc) => {
             ui.label("Timecode");
-            let mut at = tc.to_duration();
-            if super::time_field(ui, &mut at).changed() {
-                *tc = Timecode::from_duration(at, tc.fps);
-            }
+            super::timecode_field(ui, ("trigger_tc", ui.next_auto_id()), tc);
             let mut fps = tc.fps;
             egui::ComboBox::from_id_salt("trigger_tc_fps")
                 .selected_text(fps.label())
@@ -188,7 +180,7 @@ fn draw_trigger_editor(
                     }
                 });
             if fps != tc.fps {
-                *tc = Timecode::from_duration(tc.to_duration(), fps);
+                *tc = tc.with_fps(fps);
             }
         }
         CueTrigger::Clock(ct) => {

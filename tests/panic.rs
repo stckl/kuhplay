@@ -99,3 +99,19 @@ fn duration_can_be_set_remotely_and_is_saved_with_the_show() {
     other.load_show(&path).unwrap();
     assert_eq!(other.panic_duration, Duration::from_millis(2500));
 }
+
+#[test]
+fn output_mode_is_saved_with_the_show() {
+    use kuhplay::gui::OutputMode;
+    let mut app = ShowApp::new(spawn_mock_engine());
+    app.set_output_mode(OutputMode::Displays);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.kuhplay");
+    app.save_show(&path);
+    let json = std::fs::read_to_string(&path).unwrap();
+    assert!(json.contains("\"output_mode\": \"displays\""), "{json}");
+    let mut other = ShowApp::new(spawn_mock_engine());
+    other.load_show(&path).unwrap();
+    assert_eq!(other.saved_output_mode(), Some(OutputMode::Displays));
+    assert!(!other.has_unsaved_changes());
+}

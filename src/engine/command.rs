@@ -14,6 +14,18 @@ use crate::core::{
     SlideShow, Stage, SurfaceGeometry, Timecode,
 };
 
+/// Ein Medien-Cue, den die Engine startbereit halten soll (siehe
+/// [`EngineCommand::Preload`]). Startet der Cue später mit derselben Datei,
+/// Startposition und demselben Routing, läuft er ohne Ladeverzögerung los.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreloadItem {
+    pub cue_id: Uuid,
+    pub path: String,
+    /// Startposition (erste Slice bzw. 0).
+    pub seek: Duration,
+    pub route: Option<AudioRoute>,
+}
+
 /// Eine Anweisung an die Playback-Engine.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EngineCommand {
@@ -99,6 +111,12 @@ pub enum EngineCommand {
     /// Wie [`EngineCommand::Load`], aber nur für den Standby-Cue: ersetzt den
     /// zuvor so vorgeladenen Cue (der wird entladen → `EngineEvent::Unloaded`).
     PreloadNext { cue_id: Uuid, path: String },
+    /// Die komplette Menge automatisch vorzuladender Cues (Video: ffmpeg
+    /// pausiert auf dem ersten Bild; Audio und Tonspuren: Datei offen,
+    /// Anfang dekodiert). Vorladungen, die nicht mehr dabei sind, werden
+    /// freigegeben (`Unloaded`), Load-Cues bleiben. Jeder Cue meldet
+    /// `Loaded`, sobald er wirklich startbereit ist.
+    Preload { items: Vec<PreloadItem> },
     /// Gibt vorgeladene Medien wieder frei (`None` = alle) →
     /// `EngineEvent::Unloaded` je entladenem Cue. Laufende Cues bleiben.
     Unload { cue_id: Option<Uuid> },
@@ -221,6 +239,12 @@ pub enum EngineCommand {
     /// (Script-Ende) kommt `Finished` – der Cue ist damit eine Play-artige
     /// Unit. Ohne WebView-Binary → `EngineEvent::Error`.
     RunScript { cue_id: Uuid, script: String },
+    /// Timecode-Generator steuern (Steuer-Cue „Timecode Start/Stop/Set/Reset").
+    /// Der Generator gehört der App (Ausgänge LTC/MTC); die App fängt diesen
+    /// Befehl in `dispatch` ab, die Engines ignorieren ihn.
+    TimecodeGenerator {
+        action: crate::core::TimecodeGenAction,
+    },
     /// Health-Check: Engine antwortet mit [`super::EngineEvent::Pong`].
     /// Dient Stress-Tests zur verlässlichen "keine Message-Drops"-Prüfung.
     Ping(u64),

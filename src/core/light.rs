@@ -154,10 +154,10 @@ impl LightMessage {
     /// Baut das sACN-(E1.31)-DMP-Paket (UDP-Port 5568).
     ///
     /// Root-Layer: Preamble 0x0010, Postamble 0x0000, ACN-Identifier
-    /// „ASC-E1.31\0\0\0", Flags+Length 0x7000|root_len, Vector
+    /// „ASC-E1.17\0\0\0", Flags+Length 0x7000|root_len, Vector
     /// VECTOR_ROOT_E131_DATA (0x00000004), CID (16 B, Null).
     /// Daten-Layer: Flags+Length 0x7000|len, VECTOR_E131_DATA_PACKET
-    /// (0x00000004), Source-Name (64 B, leer), Priority 100, Sync 0,
+    /// (0x00000002), Source-Name (64 B, leer), Priority 100, Sync 0,
     /// Sequence 0, Options 0, Universe (BE u16, 1-basiert).
     /// DMP-Layer: Flags+Length 0x7200|len, Vector 0x02, Addr-Type 0xA1,
     /// First-Property 0, Increment 1, Count = dmx_len, Startcode 0x00,
@@ -252,12 +252,12 @@ pub fn sacn_packet(
     let mut p = Vec::with_capacity(126 + dmx_len as usize);
     p.extend_from_slice(&0x0010u16.to_be_bytes()); // Preamble
     p.extend_from_slice(&0x0000u16.to_be_bytes()); // Postamble
-    p.extend_from_slice(b"ASC-E1.31\0\0\0"); // ACN-Identifier (12 B)
+    p.extend_from_slice(b"ASC-E1.17\0\0\0"); // ACN-Packet-Identifier (12 B, E1.31 §5.3)
     p.extend_from_slice(&(0x7000 | root_len as u16).to_be_bytes());
     p.extend_from_slice(&0x00000004u32.to_be_bytes()); // VECTOR_ROOT_E131_DATA
     p.extend_from_slice(cid); // CID (16 B, fest pro KuhPlay-Instanz)
     p.extend_from_slice(&(0x7000 | data_len as u16).to_be_bytes());
-    p.extend_from_slice(&0x00000004u32.to_be_bytes()); // VECTOR_E131_DATA_PACKET
+    p.extend_from_slice(&0x00000002u32.to_be_bytes()); // VECTOR_E131_DATA_PACKET
     let mut name = [0u8; 64];
     let src = source_name.as_bytes();
     let n = src.len().min(64);
@@ -384,7 +384,7 @@ mod tests {
         let p = msg.to_sacn();
         // dmx_len = 512 + Startcode = 513 → Paket = 125 + 513 = 638 Bytes.
         assert_eq!(p.len(), 638);
-        assert_eq!(&p[4..16], b"ASC-E1.31\0\0\0");
+        assert_eq!(&p[4..16], b"ASC-E1.17\0\0\0");
         let root_len = u16::from_be_bytes([p[16], p[17]]) & 0x0FFF;
         assert_eq!(root_len as usize, 22 + 77 + 10 + 513);
         assert_eq!(u32::from_be_bytes([p[18], p[19], p[20], p[21]]), 0x00000004);
@@ -396,7 +396,7 @@ mod tests {
         assert_eq!(p[111], 7, "Sequence");
         let data_len = u16::from_be_bytes([p[38], p[39]]) & 0x0FFF;
         assert_eq!(data_len as usize, 77 + 10 + 513);
-        assert_eq!(u32::from_be_bytes([p[40], p[41], p[42], p[43]]), 0x00000004);
+        assert_eq!(u32::from_be_bytes([p[40], p[41], p[42], p[43]]), 0x00000002);
         assert_eq!(p[108], 100, "Priority");
         assert_eq!(u16::from_be_bytes([p[113], p[114]]), 5, "Universe BE");
         let dmp_len = u16::from_be_bytes([p[115], p[116]]) & 0x0FFF;

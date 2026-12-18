@@ -266,6 +266,8 @@ pub fn draw_device_outputs(app: &mut ShowApp, ctx: &Context) {
         if closed.lock().unwrap().contains(&display.id) {
             continue;
         }
+        let panic_requests = app.output_panic_requests.clone();
+        let leave_requests = app.output_leave_requests.clone();
         // Titel eindeutig (macos_output findet das Fenster über den Titel).
         let title = format!("KuhPlay – Output {}", display.id);
         let (sx, sy, sw, sh) = (
@@ -302,10 +304,40 @@ pub fn draw_device_outputs(app: &mut ShowApp, ctx: &Context) {
             }
             // Playout: Der Mauszeiger bleibt auf der Ausgabe unsichtbar.
             ctx.set_cursor_icon(egui::CursorIcon::None);
-            // Esc schließt die Ausgabe (Zusätzlich gilt: Esc in der App
-            // schaltet die Device-Ausgabe aus, siehe handle_hotkeys).
-            let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-            if escape || ctx.input(|i| i.viewport().close_requested()) {
+            // Esc ist auch hier Panic (wie in QLab, 2× = harter Stopp) – die
+            // Ausgabe bleibt stehen. ⇧Esc verlässt das Vollbild (sonst käme
+            // man mit nur einem Display nicht mehr an die App heran).
+            let (panic_presses, leave) = ctx.input(|i| {
+                let mut panics = 0;
+                let mut leave = false;
+                for event in &i.events {
+                    if let egui::Event::Key {
+                        key: egui::Key::Escape,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                        ..
+                    } = event
+                    {
+                        if modifiers.shift {
+                            leave = true;
+                        } else if !(modifiers.command || modifiers.alt || modifiers.ctrl) {
+                            panics += 1;
+                        }
+                    }
+                }
+                (panics, leave)
+            });
+            if panic_presses > 0 {
+                panic_requests.fetch_add(panic_presses, std::sync::atomic::Ordering::Relaxed);
+                // Die App sofort neu zeichnen lassen, damit Panic ohne Verzug greift.
+                ctx.request_repaint_of(egui::ViewportId::ROOT);
+            }
+            if leave {
+                leave_requests.store(true, std::sync::atomic::Ordering::Relaxed);
+                ctx.request_repaint_of(egui::ViewportId::ROOT);
+            }
+            if ctx.input(|i| i.viewport().close_requested()) {
                 closed.lock().unwrap().insert(display_id);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 return;

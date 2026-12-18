@@ -195,9 +195,15 @@ pub fn osc_message_to_command(msg: &OscMessage, prefix: &str) -> Option<RemoteCo
         "/status" => Some(RemoteCommand::GetStatus),
         "/timecode" => {
             let text = osc_string_arg(args.first())?;
+            // Bildrate: 24/25/30 als Zahl, 23.976/29.97 als Float oder Text
+            // („29.97df", „30 DF") – Drop-Frame auch am „;" im Timecode erkannt.
+            let drop = text.contains(';');
             let fps = match args.get(1) {
-                Some(OscType::Int(v)) => crate::core::Fps::from_fps(*v as u64),
-                Some(OscType::Float(v)) => crate::core::Fps::from_fps(*v as u64),
+                Some(OscType::Int(v)) => crate::core::Fps::from_rate(*v as f64, drop),
+                Some(OscType::Float(v)) => crate::core::Fps::from_rate(f64::from(*v), drop),
+                Some(OscType::Double(v)) => crate::core::Fps::from_rate(*v, drop),
+                Some(OscType::String(v)) => crate::core::Fps::parse(v)?,
+                _ if drop => crate::core::Fps::Fps29_97Df,
                 _ => crate::core::Fps::default(),
             };
             let tc = crate::core::Timecode::parse_hmsf(&text, fps)?;

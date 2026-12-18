@@ -501,6 +501,20 @@ impl RouteManager {
     /// Rückgabe: Anzahl aktualisierter Routen.
     pub fn resolve_device_refs(&mut self, displays: &[DisplayRefInfo]) -> usize {
         let mut changed = 0;
+        // Displays, die eine Route schon (noch gültig) belegt: Bei baugleichen
+        // Geräten (gleicher Name + Auflösung) bekommt jede Route ein eigenes.
+        let mut taken: Vec<u32> = self
+            .routes
+            .iter()
+            .filter_map(|route| match &route.device {
+                Some(DeviceRef::Display { id, .. }) if displays.iter().any(|d| d.id == *id) => {
+                    Some(*id)
+                }
+                _ => None,
+            })
+            .collect();
+        // Alte → neue Display-ID (bereits wiedergefunden).
+        let mut remapped: Vec<(u32, u32)> = Vec::new();
         for route in &mut self.routes {
             if let Some(DeviceRef::Display {
                 id,
@@ -513,11 +527,25 @@ impl RouteManager {
                     continue; // ID noch gültig
                 }
                 // Rückfall: gleiches Gerät anhand Name + Auflösung finden.
-                if let Some(found) = displays
+                // Routen, die vorher dasselbe Display teilten, bleiben zusammen.
+                if let Some(&(_, new_id)) = remapped.iter().find(|(old, _)| *old == *id) {
+                    *id = new_id;
+                    changed += 1;
+                    continue;
+                }
+                let same = |d: &&DisplayRefInfo| {
+                    d.name == *name && d.width == *width && d.height == *height
+                };
+                // Erst ein freies baugleiches Display, sonst das erste passende.
+                let found = displays
                     .iter()
-                    .find(|d| d.name == *name && d.width == *width && d.height == *height)
-                {
+                    .filter(same)
+                    .find(|d| !taken.contains(&d.id))
+                    .or_else(|| displays.iter().find(same));
+                if let Some(found) = found {
+                    remapped.push((*id, found.id));
                     *id = found.id;
+                    taken.push(found.id);
                     changed += 1;
                 }
             }
@@ -995,6 +1023,57 @@ mod resolve_device_refs_tests {
             Some(DeviceRef::Display { id, .. }) => assert_eq!(*id, 42, "alte ID bleibt (missing)"),
             other => panic!("Device-Ref verloren: {other:?}"),
         }
+    }
+
+    fn route_on(name: &str, old_id: u32) -> OutputRoute {
+        let mut route = OutputRoute::new(name, 1920, 1080);
+        route.device = Some(DeviceRef::Display {
+            id: old_id,
+            name: "Beamer".to_string(),
+            width: 1920,
+            height: 1080,
+        });
+        route
+    }
+
+    fn display_id(routes: &RouteManager, id: Uuid) -> u32 {
+        match &routes.find(id).unwrap().device {
+            Some(DeviceRef::Display { id, .. }) => *id,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn identical_displays_keep_separate_routes() {
+        let mut routes = RouteManager::new();
+        let left = route_on("Links", 41);
+        let right = route_on("Rechts", 42);
+        let (l, r) = (left.id, right.id);
+        routes.add(left).unwrap();
+        routes.add(right).unwrap();
+        // Zwei baugleiche Beamer kommen mit neuen IDs zurück.
+        let displays = vec![
+            display(7, "Beamer", 1920, 1080),
+            display(8, "Beamer", 1920, 1080),
+        ];
+        assert_eq!(routes.resolve_device_refs(&displays), 2);
+        assert_ne!(display_id(&routes, l), display_id(&routes, r));
+    }
+
+    #[test]
+    fn routes_sharing_a_display_stay_together() {
+        let mut routes = RouteManager::new();
+        let a = route_on("Teil A", 41);
+        let b = route_on("Teil B", 41);
+        let (a_id, b_id) = (a.id, b.id);
+        routes.add(a).unwrap();
+        routes.add(b).unwrap();
+        let displays = vec![
+            display(7, "Beamer", 1920, 1080),
+            display(8, "Beamer", 1920, 1080),
+        ];
+        routes.resolve_device_refs(&displays);
+        assert_eq!(display_id(&routes, a_id), display_id(&routes, b_id));
     }
 
     #[test]

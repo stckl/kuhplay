@@ -160,8 +160,10 @@ pub struct CueRowMeta {
     pub problems: Vec<String>,
     /// Hinweise, die den Cue nicht kaputt machen.
     pub warnings: Vec<String>,
-    /// Die Engine hat den Cue vorgeladen.
+    /// Die Engine hat den Cue vorgeladen (startbereit).
     pub loaded: bool,
+    /// Vorladen angefordert, aber noch nicht startbereit.
+    pub preloading: bool,
     /// Vergangene Zeit seit Phasenbeginn (Playing/Paused/Post-Wait) –
     /// Fortschrittsbalken + Restzeit in der Action-/Post-Wait-Spalte.
     pub elapsed: Option<Duration>,
@@ -1416,7 +1418,7 @@ fn draw_status_markers(ui: &mut egui::Ui, flagged: bool, meta: Option<&CueRowMet
     // An der Zeilenmitte ausrichten: eine Markierung allein mittig, Flag und
     // Warnung/geladen übereinander um die Mitte.
     let cell = ui.max_rect();
-    let has_second = meta.is_some_and(|m| !m.warnings.is_empty() || m.loaded);
+    let has_second = meta.is_some_and(|m| !m.warnings.is_empty() || m.loaded || m.preloading);
     let x = cell.right() - 12.0;
     let marker = |center_y: f32| {
         egui::Rect::from_min_size(egui::pos2(x, center_y - 5.0), egui::vec2(10.0, 10.0))
@@ -1446,15 +1448,36 @@ fn draw_status_markers(ui: &mut egui::Ui, flagged: bool, meta: Option<&CueRowMet
     let Some(meta) = meta else {
         return;
     };
+    let preload_note = if meta.loaded {
+        "Preloaded: starts without delay"
+    } else if meta.preloading {
+        "Preloading…"
+    } else {
+        ""
+    };
     if !meta.warnings.is_empty() {
         icons::paint_at(ui, Icon::Panic, bottom, palette::ACCENT);
+        let mut text = format!("Warning: {}", meta.warnings.join("; "));
+        if !preload_note.is_empty() {
+            text = format!("{text}\n{preload_note}");
+        }
         ui.interact(bottom, ui.id().with("warning"), Sense::hover())
-            .on_hover_text(format!("Warning: {}", meta.warnings.join("; ")));
+            .on_hover_text(text);
     } else if meta.loaded {
+        // Gefüllter Punkt: startbereit.
         ui.painter()
-            .circle_filled(bottom.center(), 4.0, palette::ACCENT);
+            .circle_filled(bottom.center(), 4.0, palette::PLAYING);
         ui.interact(bottom, ui.id().with("loaded"), Sense::hover())
-            .on_hover_text("Loaded");
+            .on_hover_text(preload_note);
+    } else if meta.preloading {
+        // Hohler Ring: lädt noch.
+        ui.painter().circle_stroke(
+            bottom.center(),
+            3.5,
+            egui::Stroke::new(1.2, palette::TEXT_DIM),
+        );
+        ui.interact(bottom, ui.id().with("preloading"), Sense::hover())
+            .on_hover_text(preload_note);
     }
 }
 
@@ -1574,6 +1597,12 @@ fn target_display(cue: &Cue) -> String {
                     .unwrap_or_else(|| p.to_string())
             })
             .unwrap_or_else(|| "–".to_string()),
+        // Sprung: Ziel und Zählerstand („→ Q 3  2/5").
+        CueType::Control if cue.is_jump() => format!(
+            "→ Q {}  {}",
+            cue.control_target.as_deref().unwrap_or("?"),
+            cue.jump_counter_label().unwrap_or_default()
+        ),
         CueType::Control => cue
             .control_target
             .as_deref()

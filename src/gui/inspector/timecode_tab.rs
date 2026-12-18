@@ -29,18 +29,15 @@ pub fn draw_timecode(ui: &mut egui::Ui, app: &mut ShowApp) {
 
     theme::form_grid("inspector_timecode_grid").show(ui, |ui| {
         theme::field_label(ui, "Trigger");
-        // Anzeige HH:MM:SS:FF als vier DragValues.
+        // Anzeige HH:MM:SS:FF als vier DragValues (bei Drop-Frame werden
+        // übersprungene Nummern auf die nächste gültige gesetzt).
         let fps = tc.fps.frames_per_second();
-        let total = tc.frames;
-        let mut h = total / (fps * 3600);
-        let mut m = (total / (fps * 60)) % 60;
-        let mut s = (total / fps) % 60;
-        let mut f = total % fps;
+        let (mut h, mut m, mut s, mut f) = tc.to_hmsf();
         ui.horizontal(|ui| {
             ui.add(
                 egui::DragValue::new(&mut h)
                     .speed(1.0)
-                    .range(0..=99)
+                    .range(0..=23)
                     .prefix("h"),
             );
             ui.label(":");
@@ -57,7 +54,7 @@ pub fn draw_timecode(ui: &mut egui::Ui, app: &mut ShowApp) {
                     .range(0..=59)
                     .prefix("s"),
             );
-            ui.label(":");
+            ui.label(if tc.fps.is_drop() { ";" } else { ":" });
             ui.add(
                 egui::DragValue::new(&mut f)
                     .speed(1.0)
@@ -65,23 +62,21 @@ pub fn draw_timecode(ui: &mut egui::Ui, app: &mut ShowApp) {
                     .prefix("f"),
             );
         });
-        tc.frames = (h * 3600 + m * 60 + s) * fps + f;
+        *tc = Timecode::from_hmsf(h, m, s, f, tc.fps);
         ui.end_row();
 
         theme::field_label(ui, "FPS");
-        let mut fps_sel = match tc.fps {
-            Fps::Fps24 => 24u64,
-            Fps::Fps25 => 25,
-            Fps::Fps30 => 30,
-        };
+        let mut fps_sel = tc.fps;
         egui::ComboBox::from_id_salt("timecode_fps_combo")
-            .selected_text(format!("{fps_sel} fps"))
+            .selected_text(fps_sel.label())
             .show_ui(ui, |ui| {
-                for v in [24u64, 25, 30] {
-                    ui.selectable_value(&mut fps_sel, v, format!("{v} fps"));
+                for v in Fps::ALL {
+                    ui.selectable_value(&mut fps_sel, v, v.label());
                 }
             });
-        tc.fps = Fps::from_fps(fps_sel);
+        if fps_sel != tc.fps {
+            *tc = tc.with_fps(fps_sel);
+        }
         ui.end_row();
 
         theme::field_label(ui, "Trigger at");
@@ -97,7 +92,7 @@ pub fn draw_timecode(ui: &mut egui::Ui, app: &mut ShowApp) {
     ui.label(
         RichText::new(
             "Fires when incoming timecode reaches the trigger. Input e.g. OSC: \
-             /kuhplay/timecode \"01:00:00:00\" 25  (LTC/MTC receiver planned). \
+             /kuhplay/timecode \"01:00:00:00\" 25, or LTC/MTC (Settings → Timecode). \
              Manual GO acts like a Wait cue with the cue's duration.",
         )
         .small()

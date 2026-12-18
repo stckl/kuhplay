@@ -261,7 +261,7 @@ fn real_engine_sends_sacn_packet_via_udp_port_5568() {
         .recv_from(&mut buf)
         .expect("sACN-Paket muss an Port 5568 ankommen");
     let p = &buf[..n];
-    assert_eq!(&p[4..16], b"ASC-E1.31\0\0\0");
+    assert_eq!(&p[4..16], b"ASC-E1.17\0\0\0");
     assert_eq!(u16::from_be_bytes([p[113], p[114]]), 7, "Universe 7");
     assert_eq!(&p[126..129], &[255, 0, 128]);
 }

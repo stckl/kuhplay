@@ -2,6 +2,7 @@
 //! beim Play ist das erste Bild sofort da – kein Schwarz zwischen Video-Cues.
 //! Braucht ffmpeg/ffprobe (sonst SKIP).
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use kuhplay::core::{LoopMode, Stage, StageGeometry, SurfaceGeometry};
@@ -218,4 +219,185 @@ fn load_cue_stays_preloaded_until_unload_standby_preload_is_replaced() {
     assert_eq!(unloaded(&rx), vec![next2]);
     e.handle(EngineCommand::Unload { cue_id: None }).unwrap();
     assert!(unloaded(&rx).is_empty(), "nichts mehr vorgeladen");
+}
+
+/// Kurzer Ton (2 s Sinus) – `None` ohne ffmpeg.
+fn test_audio(dir: &std::path::Path) -> Option<String> {
+    let path = dir.join("ton.wav");
+    let ok = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("sine=frequency=440:duration=2")
+        .arg(&path)
+        .status()
+        .is_ok_and(|s| s.success());
+    ok.then(|| path.display().to_string())
+}
+
+fn events_engine() -> (
+    RealMediaEngine,
+    FrameStore,
+    crossbeam_channel::Receiver<EngineEvent>,
+) {
+    let frames = new_frame_store();
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let e = RealMediaEngine::new(
+        frames.clone(),
+        new_opacity_store(),
+        new_stage_frame_store(),
+        new_route_frame_store(),
+        tx,
+    );
+    (e, frames, rx)
+}
+
+fn item(cue_id: uuid::Uuid, path: &str) -> kuhplay::engine::PreloadItem {
+    kuhplay::engine::PreloadItem {
+        cue_id,
+        path: path.to_string(),
+        seek: Duration::ZERO,
+        route: None,
+    }
+}
+
+#[test]
+fn preload_set_holds_several_videos_reports_ready_and_releases() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(path) = test_video(dir.path()) else {
+        println!("SKIP: ffmpeg fehlt");
+        return;
+    };
+    let (mut e, frames, rx) = events_engine();
+    let (a, b, c) = (
+        uuid::Uuid::new_v4(),
+        uuid::Uuid::new_v4(),
+        uuid::Uuid::new_v4(),
+    );
+    e.handle(EngineCommand::Preload {
+        items: vec![item(a, &path), item(b, &path), item(c, &path)],
+    })
+    .unwrap();
+    // `Loaded` erst, wenn das erste Bild wirklich bereitliegt.
+    let mut loaded = HashSet::new();
+    let t = Instant::now();
+    while loaded.len() < 3 && t.elapsed() < Duration::from_secs(5) {
+        e.tick();
+        for ev in rx.try_iter() {
+            if let EngineEvent::Loaded { cue_id } = ev {
+                assert!(frames.lock().unwrap().contains_key(&cue_id), "Bild da");
+                loaded.insert(cue_id);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(loaded, HashSet::from([a, b, c]), "alle drei startbereit");
+
+    // Neue Menge ohne a: a wird freigegeben, b und c bleiben.
+    e.handle(EngineCommand::Preload {
+        items: vec![item(b, &path), item(c, &path)],
+    })
+    .unwrap();
+    let unloaded: Vec<_> = rx
+        .try_iter()
+        .filter_map(|ev| match ev {
+            EngineEvent::Unloaded { cue_id } => Some(cue_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(unloaded, vec![a]);
+    assert!(!frames.lock().unwrap().contains_key(&a), "Speicher frei");
+
+    // b startet ohne Ladeverzögerung.
+    let go = Instant::now();
+    e.handle(play(b, &path, Duration::ZERO)).unwrap();
+    e.tick();
+    assert!(
+        go.elapsed() < Duration::from_millis(100),
+        "{:?}",
+        go.elapsed()
+    );
+    assert!(frames.lock().unwrap().contains_key(&b));
+}
+
+#[test]
+fn preloaded_audio_starts_from_its_buffer() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(path) = test_audio(dir.path()) else {
+        println!("SKIP: ffmpeg fehlt");
+        return;
+    };
+    if kuhplay::engine::audio_backend::output_devices().is_empty() {
+        println!("SKIP: kein Audio-Ausgang");
+        return;
+    }
+    let (mut e, _frames, rx) = events_engine();
+    let cue = uuid::Uuid::new_v4();
+    e.handle(EngineCommand::Preload {
+        items: vec![item(cue, &path)],
+    })
+    .unwrap();
+    let t = Instant::now();
+    let mut ready = false;
+    while !ready && t.elapsed() < Duration::from_secs(3) {
+        e.tick();
+        ready = rx
+            .try_iter()
+            .any(|ev| matches!(ev, EngineEvent::Loaded { cue_id } if cue_id == cue));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    if !ready {
+        println!("SKIP: Audio-Gerät nicht nutzbar");
+        return;
+    }
+    let go = Instant::now();
+    e.handle(play(cue, &path, Duration::ZERO)).unwrap();
+    e.tick();
+    let started = go.elapsed();
+    assert!(started < Duration::from_millis(20), "{started:?}");
+    assert!(
+        rx.try_iter()
+            .any(|ev| matches!(ev, EngineEvent::Started { cue_id, .. } if cue_id == cue)),
+        "im ersten Tick gestartet"
+    );
+}
+
+#[test]
+fn late_timecode_start_catches_up_without_reloading() {
+    use kuhplay::core::{Fps, Timecode};
+    let dir = tempfile::tempdir().unwrap();
+    let Some(path) = test_video(dir.path()) else {
+        println!("SKIP: ffmpeg fehlt");
+        return;
+    };
+    let (mut e, frames, rx) = events_engine();
+    let cue = uuid::Uuid::new_v4();
+    e.handle(EngineCommand::Preload {
+        items: vec![item(cue, &path)],
+    })
+    .unwrap();
+    tick_for(&mut e, Duration::from_secs(2));
+    let start = Timecode::from_hmsf(1, 0, 0, 0, Fps::Fps25);
+    let mut cmd = play(cue, &path, Duration::ZERO);
+    if let EngineCommand::Play { timecode_in, .. } = &mut cmd {
+        *timecode_in = Some(start);
+    }
+    let go = Instant::now();
+    e.handle(cmd).unwrap();
+    e.tick();
+    assert!(frames.lock().unwrap().contains_key(&cue), "sofort Bild");
+    // Der Trigger kam 4 Frames zu spät: der Timecode steht schon weiter.
+    for _ in 0..10 {
+        let late = Timecode::from_duration(go.elapsed(), Fps::Fps25).frames + 4;
+        e.receive_timecode(start.add_frames(late));
+        tick_for(&mut e, Duration::from_millis(40));
+    }
+    let events: Vec<EngineEvent> = rx.try_iter().collect();
+    assert!(
+        !events
+            .iter()
+            .any(|ev| matches!(ev, EngineEvent::TimecodeJump { .. })),
+        "weich aufgeholt, kein Neuladen"
+    );
+    assert!(events
+        .iter()
+        .any(|ev| matches!(ev, EngineEvent::Position { cue_id, .. } if *cue_id == cue)));
 }

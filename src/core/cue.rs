@@ -261,11 +261,25 @@ pub enum ControlAction {
     NextSlide,
     /// Schaltet einen Diashow-Cue ein Dia zurück.
     PrevSlide,
+    /// Sprung mit Zähler (Loop): springt zum Ziel-Cue und startet ihn
+    /// ([`Cue::jump_start`]), höchstens [`Cue::jump_limit`]-mal (`None` =
+    /// endlos). Danach läuft die Liste nach dem Sprung-Cue weiter.
+    Jump,
+    /// Setzt den Zähler eines Sprung-Cues zurück (ohne Ziel: alle der Liste).
+    ResetCounter,
+    /// Timecode-Generator starten (LTC/MTC-Ausgang).
+    TimecodeStart,
+    /// Timecode-Generator anhalten.
+    TimecodeStop,
+    /// Timecode-Generator auf [`Cue::timecode_value`] setzen.
+    TimecodeSet,
+    /// Timecode-Generator auf den Startwert zurück und anhalten.
+    TimecodeReset,
 }
 
 impl ControlAction {
     /// Alle Aktionen (für UI-ComboBoxen).
-    pub const ALL: [ControlAction; 12] = [
+    pub const ALL: [ControlAction; 18] = [
         ControlAction::Start,
         ControlAction::Stop,
         ControlAction::Pause,
@@ -278,6 +292,12 @@ impl ControlAction {
         ControlAction::Disarm,
         ControlAction::NextSlide,
         ControlAction::PrevSlide,
+        ControlAction::Jump,
+        ControlAction::ResetCounter,
+        ControlAction::TimecodeStart,
+        ControlAction::TimecodeStop,
+        ControlAction::TimecodeSet,
+        ControlAction::TimecodeReset,
     ];
 
     /// Anzeige-Label.
@@ -295,6 +315,47 @@ impl ControlAction {
             ControlAction::Disarm => "Disarm",
             ControlAction::NextSlide => "Next Slide",
             ControlAction::PrevSlide => "Prev Slide",
+            ControlAction::Jump => "Jump (Loop)",
+            ControlAction::ResetCounter => "Reset Counter",
+            ControlAction::TimecodeStart => "Timecode Start",
+            ControlAction::TimecodeStop => "Timecode Stop",
+            ControlAction::TimecodeSet => "Timecode Set",
+            ControlAction::TimecodeReset => "Timecode Reset",
+        }
+    }
+}
+
+/// Vorladen eines Medien-Cues.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PreloadMode {
+    /// Automatisch: vorgeladen, wenn er als Nächstes ansteht (nächste GOs ab
+    /// dem Playhead, Timecode-/Uhrzeit-Trigger), danach wieder freigegeben.
+    #[default]
+    Auto,
+    /// Immer startbereit halten – für Cues, die nicht über den Playhead
+    /// starten (DMX-Zeile, Hotkey, OSC). Kostet dauerhaft Speicher bzw.
+    /// einen ffmpeg-Prozess je Video.
+    Always,
+    /// Nie automatisch vorladen (ein Load-Cue lädt ihn trotzdem).
+    Off,
+}
+
+impl PreloadMode {
+    /// Alle Modi (UI-Auswahl).
+    pub const ALL: [PreloadMode; 3] = [PreloadMode::Auto, PreloadMode::Always, PreloadMode::Off];
+
+    /// Standard?
+    pub fn is_auto(&self) -> bool {
+        *self == PreloadMode::Auto
+    }
+
+    /// Label für die Auswahl.
+    pub fn label(self) -> &'static str {
+        match self {
+            PreloadMode::Auto => "Auto",
+            PreloadMode::Always => "Always",
+            PreloadMode::Off => "Off",
         }
     }
 }
@@ -480,6 +541,14 @@ fn default_armed() -> bool {
     true
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_jump_limit() -> Option<u32> {
+    Some(1)
+}
+
 fn default_volume() -> f32 {
     1.0
 }
@@ -652,6 +721,25 @@ pub struct Cue {
     /// Ziel-Cue-Nummer für Control-Cues (None = "alle"/Selbst, je nach Aktion).
     #[serde(default)]
     pub control_target: Option<String>,
+    /// Sprung-Cue ([`ControlAction::Jump`]): wie oft gesprungen wird
+    /// (`None` = endlos).
+    #[serde(default = "default_jump_limit")]
+    pub jump_limit: Option<u32>,
+    /// Sprung-Cue: das Ziel gleich starten (Loop). Sonst setzt der Sprung nur
+    /// den Playhead, das nächste GO spielt das Ziel.
+    #[serde(default = "default_true")]
+    pub jump_start: bool,
+    /// Vorladen dieses Cues (Audio/Video/Gruppe): automatisch (Standard),
+    /// immer oder nie.
+    #[serde(default, skip_serializing_if = "PreloadMode::is_auto")]
+    pub preload: PreloadMode,
+    /// Sprung-Cue: bereits ausgeführte Sprünge (Laufzeit-Zähler, Anzeige in
+    /// der Cue-Liste). Zurück auf 0 per Reset, Reset-Counter-Cue oder Remote.
+    #[serde(default)]
+    pub jump_done: u32,
+    /// Wert für [`ControlAction::TimecodeSet`].
+    #[serde(default)]
+    pub timecode_value: Option<Timecode>,
     /// Ziel-Stage für Video-Cues (Name).
     #[serde(default)]
     pub stage: Option<String>,
@@ -794,6 +882,11 @@ impl Cue {
             group_fade_out: Duration::ZERO,
             control_action: ControlAction::Start,
             control_target: None,
+            jump_limit: default_jump_limit(),
+            jump_start: true,
+            preload: PreloadMode::Auto,
+            jump_done: 0,
+            timecode_value: None,
             stage: None,
             layer: 0,
             surface: None,
@@ -1186,6 +1279,27 @@ impl Cue {
                 from: self.status.label().to_string(),
                 to: next.label().to_string(),
             })
+        }
+    }
+
+    /// Ist das ein Sprung-Cue ([`ControlAction::Jump`])?
+    pub fn is_jump(&self) -> bool {
+        self.cue_type == CueType::Control && self.control_action == ControlAction::Jump
+    }
+
+    /// Zähler-Anzeige eines Sprung-Cues, z. B. „2/5" oder „3/∞".
+    pub fn jump_counter_label(&self) -> Option<String> {
+        self.is_jump().then(|| match self.jump_limit {
+            Some(limit) => format!("{}/{}", self.jump_done, limit),
+            None => format!("{}/∞", self.jump_done),
+        })
+    }
+
+    /// Setzt die Sprung-Zähler rekursiv zurück (inkl. Kinder).
+    pub fn reset_jump_counters(&mut self) {
+        self.jump_done = 0;
+        for child in &mut self.children {
+            child.reset_jump_counters();
         }
     }
 

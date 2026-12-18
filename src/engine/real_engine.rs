@@ -426,6 +426,11 @@ pub struct RealMediaEngine {
     active: HashMap<Uuid, ActivePlayback>,
     /// Cues, deren letztes Bild am Ende stehen bleiben soll.
     hold_on_end: HashSet<Uuid>,
+    /// Vorladungen, die noch nicht startbereit gemeldet sind (seit wann).
+    preload_pending: HashMap<Uuid, Instant>,
+    /// Videos, die gerade weich aufholen (Chasing): bis dahin nicht erneut
+    /// nachregeln, die Bildanzahl hinkt der Uhr kurz hinterher.
+    catching_up: HashMap<Uuid, Instant>,
     /// Stehende letzte Bilder.
     held: HashMap<Uuid, HeldFrame>,
     /// Warten auf das erste Bild eines neuen Cues.
@@ -539,6 +544,8 @@ impl RealMediaEngine {
             sacn_cid: *Uuid::new_v4().as_bytes(),
             active: HashMap::new(),
             hold_on_end: HashSet::new(),
+            preload_pending: HashMap::new(),
+            catching_up: HashMap::new(),
             held: HashMap::new(),
             deferred_stops: Vec::new(),
             fades: HashMap::new(),
@@ -962,22 +969,88 @@ impl RealMediaEngine {
         }
     }
 
-    /// Video vorstarten (ffmpeg pausiert) – beim GO ist das erste Bild sofort
-    /// da (kein Schwarz zwischen Video-Cues). Andere Dateien: nichts zu tun.
-    /// Dabei verdrängte Standby-Vorladungen melden `Unloaded`.
-    fn preload_video(&mut self, cue_id: Uuid, path: &str, pin: bool) {
-        if super::video_backend::probe(path).is_err() {
+    /// Einen Cue startbereit machen: Video → ffmpeg pausiert auf dem ersten
+    /// Bild (kein Schwarz beim GO), Ton (Audio-Datei oder Tonspur des Videos)
+    /// → Datei offen und Anfang dekodiert. `Loaded` meldet der Tick, sobald
+    /// alles bereitliegt. `pin` = Load-Cue (bleibt bis Start/Unload).
+    fn preload_media(
+        &mut self,
+        cue_id: Uuid,
+        path: &str,
+        seek: Duration,
+        route: Option<crate::core::AudioRoute>,
+        pin: bool,
+    ) {
+        if self.active.contains_key(&cue_id) || !Path::new(path).exists() {
             return;
         }
-        let before = self.video.preloaded_ids();
-        if let Err(err) = self.video.preload(cue_id, path, Duration::ZERO, pin) {
-            debug!(%cue_id, %err, "video preload fehlgeschlagen");
+        let is_video = super::video_backend::probe(path).is_ok();
+        if is_video {
+            if let Err(err) = self.video.preload(cue_id, path, seek, pin) {
+                debug!(%cue_id, %err, "video preload fehlgeschlagen");
+                return;
+            }
         }
-        let after = self.video.preloaded_ids();
-        for id in before.into_iter().filter(|id| !after.contains(id)) {
-            self.emit(EngineEvent::Unloaded { cue_id: id });
+        if let Some(audio) = self.audio.as_mut() {
+            // Videos ohne Tonspur: Decoder meldet EOF, gilt als bereit.
+            if let Err(err) = audio.preload_voice(cue_id, path, seek, route, pin) {
+                debug!(%cue_id, %err, "audio preload fehlgeschlagen");
+            }
         }
-        if !pin && self.video.is_preloaded(cue_id) {
+        self.preload_pending
+            .entry(cue_id)
+            .or_insert_with(Instant::now);
+    }
+
+    /// Vorladung eines Cues freigeben (Video und Ton). `true`, wenn etwas da war.
+    fn unload_media(&mut self, cue_id: Uuid) -> bool {
+        self.preload_pending.remove(&cue_id);
+        let video = self.video.unload(cue_id);
+        let audio = self.audio.as_mut().is_some_and(|a| a.unload_voice(cue_id));
+        video || audio
+    }
+
+    /// Automatische Vorladungen auf `items` setzen (siehe
+    /// [`EngineCommand::Preload`]).
+    fn set_preloads(&mut self, items: Vec<super::PreloadItem>) {
+        let keep: HashSet<Uuid> = items.iter().map(|i| i.cue_id).collect();
+        let mut unloaded: Vec<Uuid> = self.video.retain_transient(&keep);
+        if let Some(audio) = self.audio.as_mut() {
+            unloaded.extend(audio.retain_preloads(&keep));
+        }
+        unloaded.sort();
+        unloaded.dedup();
+        for cue_id in unloaded {
+            self.preload_pending.remove(&cue_id);
+            self.emit(EngineEvent::Unloaded { cue_id });
+        }
+        for item in items {
+            self.preload_media(item.cue_id, &item.path, item.seek, item.route, false);
+        }
+    }
+
+    /// Meldet Vorladungen, die inzwischen startbereit sind (`Loaded`).
+    fn poll_preloads(&mut self) {
+        if self.preload_pending.is_empty() {
+            return;
+        }
+        let mut ready = Vec::new();
+        self.preload_pending.retain(|cue_id, since| {
+            let video = self.video.preload_ready(*cue_id);
+            let audio = self.audio.as_ref().and_then(|a| a.preload_ready(*cue_id));
+            if video.is_none() && audio.is_none() {
+                return false; // gestartet oder freigegeben
+            }
+            // Video braucht sein erstes Bild, der Ton seinen Puffer. Hängt
+            // etwas (kaputte Datei), nach 10 s aufgeben – der Cue lädt dann
+            // beim GO wie bisher.
+            if video.unwrap_or(true) && audio.unwrap_or(true) {
+                ready.push(*cue_id);
+                return false;
+            }
+            since.elapsed() < Duration::from_secs(10)
+        });
+        for cue_id in ready {
             self.emit(EngineEvent::Loaded { cue_id });
         }
     }
@@ -1643,14 +1716,23 @@ impl RealMediaEngine {
             }
         }
         let mut jumps: Vec<(Uuid, Duration, Duration)> = Vec::new();
+        let wall = Instant::now();
+        self.catching_up.retain(|_, until| *until > wall);
         for (cue_id, offset) in &self.chasing {
             let Some(playback) = self.active.get(cue_id) else {
                 continue;
             };
+            if self.catching_up.contains_key(cue_id) {
+                continue;
+            }
             if playback.started_at.is_none() || playback.finished_at.is_some() {
                 continue;
             }
-            let target = tc.to_duration().saturating_sub(offset.to_duration());
+            // Offset in der Bildrate des eingehenden Timecodes (gleiche Anzeige):
+            // so stimmt die echte Zeit auch bei 29,97/23,976.
+            let target = tc
+                .to_duration()
+                .saturating_sub(offset.with_fps(tc.fps).to_duration());
             let current = Self::position_of(&self.audio, &self.video, playback, *cue_id, now);
             // Exakter Vergleich in Nanosekunden (Duration) – f64 wäre bei
             // genau einem Frame Toleranz durch Rundung unzuverlässig.
@@ -1661,6 +1743,17 @@ impl RealMediaEngine {
             }
         }
         for (cue_id, from, to) in jumps {
+            // Kleine Verspätung vorwärts (Trigger ein paar Frames spät, kurze
+            // Aussetzer): weich aufholen statt neu laden – der vorgeladene
+            // Puffer bleibt, kein Tonloch, kein ffmpeg-Neustart.
+            if to > from && to - from <= SOFT_CHASE_MAX && self.soft_chase(cue_id, to - from) {
+                debug!(%cue_id, ?from, ?to, "timecode chase: weich aufgeholt");
+                self.emit(EngineEvent::Position {
+                    cue_id,
+                    position: to,
+                });
+                continue;
+            }
             if let Some(playback) = self.active.get_mut(&cue_id) {
                 match &playback.kind {
                     PlaybackKind::Audio => {
@@ -1696,7 +1789,41 @@ impl RealMediaEngine {
         // Ein langsamer Sprung (ffmpeg-Neustart) zählt nicht als Timecode-Lücke.
         self.last_timecode_at = Some(self.now());
     }
+
+    /// Holt `delta` ohne Neuladen auf (Audio: Puffer überspringen, Video:
+    /// Uhr vorrücken). `false` = geht nicht, harter Sprung nötig.
+    fn soft_chase(&mut self, cue_id: Uuid, delta: Duration) -> bool {
+        let Some(playback) = self.active.get(&cue_id) else {
+            return false;
+        };
+        match playback.kind {
+            PlaybackKind::Audio => self
+                .audio
+                .as_mut()
+                .is_some_and(|a| a.skip_ahead(cue_id, delta)),
+            PlaybackKind::Video => {
+                if !self.video.nudge(cue_id, delta) {
+                    return false;
+                }
+                // Tonspur mitziehen; reicht ihr Puffer nicht, hart nachsetzen.
+                if let Some(audio) = self.audio.as_mut() {
+                    if let Some(heard) = audio.position(cue_id) {
+                        if !audio.skip_ahead(cue_id, delta) {
+                            audio.seek(cue_id, playback.seek_base + heard + delta);
+                        }
+                    }
+                }
+                self.catching_up
+                    .insert(cue_id, Instant::now() + delta + Duration::from_millis(200));
+                true
+            }
+            _ => false,
+        }
+    }
 }
+
+/// Bis zu dieser Verspätung holt Chasing weich auf (ohne Neuladen).
+const SOFT_CHASE_MAX: Duration = Duration::from_millis(500);
 
 /// Meldet das Ergebnis eines asynchronen Sends (ggf. als `EngineEvent::Error`)
 /// – läuft im gespawnten Send-Thread.
@@ -2177,12 +2304,27 @@ impl MediaEngine for RealMediaEngine {
                 }
             }
             EngineCommand::PreloadNext { cue_id, path } => {
-                self.preload_video(cue_id, &path, false);
+                self.set_preloads(vec![super::PreloadItem {
+                    cue_id,
+                    path,
+                    seek: Duration::ZERO,
+                    route: None,
+                }]);
             }
+            EngineCommand::Preload { items } => self.set_preloads(items),
             EngineCommand::Unload { cue_id } => {
-                let unloaded = match cue_id {
-                    Some(id) => self.video.unload(id).then_some(id).into_iter().collect(),
-                    None => self.video.unload_all(),
+                let unloaded: Vec<Uuid> = match cue_id {
+                    Some(id) => self.unload_media(id).then_some(id).into_iter().collect(),
+                    None => {
+                        let mut ids = self.video.unload_all();
+                        if let Some(audio) = self.audio.as_mut() {
+                            ids.extend(audio.unload_all_voices());
+                        }
+                        ids.sort();
+                        ids.dedup();
+                        self.preload_pending.clear();
+                        ids
+                    }
                 };
                 for cue_id in unloaded {
                     self.emit(EngineEvent::Unloaded { cue_id });
@@ -2190,8 +2332,7 @@ impl MediaEngine for RealMediaEngine {
             }
             EngineCommand::Load { cue_id, path } => match &path {
                 Some(path) if Path::new(path).exists() => {
-                    self.preload_video(cue_id, path, true);
-                    self.emit(EngineEvent::Loaded { cue_id });
+                    self.preload_media(cue_id, path, Duration::ZERO, None, true);
                 }
                 _ => {
                     self.emit(EngineEvent::Error {
@@ -2810,6 +2951,7 @@ impl MediaEngine for RealMediaEngine {
                     finish_send(events, cue_id, "companion cue", result);
                 });
             }
+            EngineCommand::TimecodeGenerator { .. } => {}
             EngineCommand::Ping(seq) => {
                 self.emit(EngineEvent::Pong(seq));
             }
@@ -2818,6 +2960,7 @@ impl MediaEngine for RealMediaEngine {
     }
 
     fn tick(&mut self) {
+        self.poll_preloads();
         let now = self.now();
         let mut out: Vec<EngineEvent> = Vec::new();
 

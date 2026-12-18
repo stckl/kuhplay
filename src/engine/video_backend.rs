@@ -228,8 +228,8 @@ impl VideoBackend {
     /// Lädt einen Player vor: ffmpeg startet pausiert bei `seek`, das erste
     /// Bild liegt danach im Frame-Store (sichtbar erst, wenn der Cue läuft).
     ///
-    /// `pin = false` (Standby-Cue): andere nicht festgehaltene Player werden
-    /// beendet – automatisch vorgeladen ist nur der nächste Cue.
+    /// `pin = false` (automatisches Vorladen): räumt
+    /// [`Self::retain_transient`] wieder ab, sobald der Cue nicht mehr ansteht.
     /// `pin = true` (Load-Cue): bleibt, bis er läuft oder entladen wird.
     pub fn preload(
         &mut self,
@@ -243,8 +243,6 @@ impl VideoBackend {
         }
         if pin {
             self.pinned.insert(cue_id);
-        } else {
-            self.unload_transient_except(cue_id);
         }
         if let Some((_, pre_path, pre_seek)) = self.preloaded.get(&cue_id) {
             if pre_path == path && *pre_seek == seek {
@@ -274,18 +272,52 @@ impl VideoBackend {
         Ok(())
     }
 
-    /// Beendet automatisch vorgeladene (nicht festgehaltene) Player außer
-    /// `keep`.
-    fn unload_transient_except(&mut self, keep: Uuid) {
+    /// Beendet automatisch vorgeladene (nicht festgehaltene) Player, die
+    /// nicht in `keep` stehen; liefert ihre Cue-IDs.
+    pub fn retain_transient(&mut self, keep: &std::collections::HashSet<Uuid>) -> Vec<Uuid> {
         let drop_ids: Vec<Uuid> = self
             .preloaded
             .keys()
-            .filter(|id| **id != keep && !self.pinned.contains(id))
+            .filter(|id| !keep.contains(id) && !self.pinned.contains(id))
             .copied()
             .collect();
-        for id in drop_ids {
-            self.unload(id);
+        for id in &drop_ids {
+            self.unload(*id);
         }
+        drop_ids
+    }
+
+    /// Holt `delta` auf, ohne ffmpeg neu zu starten: die Wiedergabe-Uhr
+    /// rückt vor, die nächsten Bilder kommen ohne Pause, bis die Position
+    /// stimmt (für kleine Verspätungen, z. B. Timecode-Trigger ein paar
+    /// Frames zu spät). `false`, wenn kein laufender Player da ist.
+    pub fn nudge(&mut self, cue_id: Uuid, delta: Duration) -> bool {
+        let Some(player) = self.players.get(&cue_id) else {
+            return false;
+        };
+        let mut state = player.state.lock().unwrap();
+        if state.paused || state.eof {
+            return false;
+        }
+        match state.started_at.checked_sub(delta) {
+            Some(at) => {
+                state.started_at = at;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Liegt das erste Bild des vorgeladenen Players bereit? `None` = nichts
+    /// vorgeladen.
+    pub fn preload_ready(&self, cue_id: Uuid) -> Option<bool> {
+        let (player, _, _) = self.preloaded.get(&cue_id)?;
+        let state = player.state.lock().unwrap();
+        Some(
+            state.frames_shown > 0
+                || state.eof
+                || self.frames.lock().unwrap().contains_key(&cue_id),
+        )
     }
 
     /// Gibt einen vorgeladenen Player frei (ffmpeg beendet, Bild weg).

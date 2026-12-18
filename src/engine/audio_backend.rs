@@ -90,9 +90,24 @@ struct AudioVoice {
     control: crossbeam_channel::Sender<AudioControl>,
 }
 
+/// Eine vorgeladene Voice: Decoder läuft, Puffer gefüllt, noch nicht im Mixer.
+struct PreloadedVoice {
+    voice: AudioVoice,
+    path: String,
+    seek: Duration,
+    route: Option<AudioRoute>,
+    /// Bleibt, bis sie spielt oder ausdrücklich entladen wird (Load-Cue).
+    pinned: bool,
+}
+
+/// So viel Ton muss vorgepuffert sein, damit eine Voice als bereit gilt.
+const PRELOAD_READY_SECS: f32 = 0.25;
+
 /// Das Audio-Backend: ein cpal-Stream + Voice-Verwaltung.
 pub struct AudioBackend {
     voices: HashMap<Uuid, AudioVoice>,
+    /// Vorgeladene Voices (Datei offen, Anfang dekodiert, pausiert).
+    preloaded: HashMap<Uuid, PreloadedVoice>,
     mixer: Arc<Mutex<HashMap<Uuid, VoiceRef>>>,
     /// Name des Geräts dieses Streams (`None` = System-Standard).
     device_name: Option<String>,
@@ -235,6 +250,7 @@ impl AudioBackend {
 
         Ok(Self {
             voices: HashMap::new(),
+            preloaded: HashMap::new(),
             mixer,
             device_name,
             channel_outputs,
@@ -307,6 +323,128 @@ impl AudioBackend {
         route: Option<AudioRoute>,
     ) -> Result<(), String> {
         self.stop_voice(cue_id);
+        // Vorgeladen (gleiche Datei, Startposition und Routing): Puffer ist
+        // schon gefüllt – sofort in den Mixer, kein Öffnen/Dekodieren beim GO.
+        if let Some(pre) = self.preloaded.remove(&cue_id) {
+            if pre.path == path && pre.seek == seek && pre.route == route {
+                {
+                    let mut shared = pre.voice.voice.lock().unwrap();
+                    shared.paused = false;
+                    shared.drained_frames = 0;
+                }
+                self.mixer
+                    .lock()
+                    .unwrap()
+                    .insert(cue_id, pre.voice.voice.clone());
+                self.voices.insert(cue_id, pre.voice);
+                return Ok(());
+            }
+            let _ = pre.voice.control.send(AudioControl::Stop);
+        }
+        let voice = self.spawn_voice(cue_id, path, seek, route, false)?;
+        self.mixer
+            .lock()
+            .unwrap()
+            .insert(cue_id, voice.voice.clone());
+        self.voices.insert(cue_id, voice);
+        Ok(())
+    }
+
+    /// Lädt eine Voice vor: Decoder öffnet die Datei und füllt den Puffer,
+    /// die Voice bleibt pausiert außerhalb des Mixers, bis
+    /// [`Self::add_voice`] sie mit gleichen Parametern startet. `pinned` =
+    /// bleibt auch bei [`Self::retain_preloads`] (Load-Cue).
+    pub fn preload_voice(
+        &mut self,
+        cue_id: Uuid,
+        path: &str,
+        seek: Duration,
+        route: Option<AudioRoute>,
+        pinned: bool,
+    ) -> Result<(), String> {
+        if self.voices.contains_key(&cue_id) {
+            return Ok(()); // läuft schon
+        }
+        if let Some(pre) = self.preloaded.get_mut(&cue_id) {
+            if pre.path == path && pre.seek == seek && pre.route == route {
+                pre.pinned |= pinned;
+                return Ok(());
+            }
+        }
+        self.unload_voice(cue_id);
+        let voice = self.spawn_voice(cue_id, path, seek, route, true)?;
+        self.preloaded.insert(
+            cue_id,
+            PreloadedVoice {
+                voice,
+                path: path.to_string(),
+                seek,
+                route,
+                pinned,
+            },
+        );
+        Ok(())
+    }
+
+    /// Ist die vorgeladene Voice startbereit (Anfang gepuffert oder Datei
+    /// schon zu Ende)? `None` = nichts vorgeladen.
+    pub fn preload_ready(&self, cue_id: Uuid) -> Option<bool> {
+        let pre = self.preloaded.get(&cue_id)?;
+        let shared = pre.voice.voice.lock().unwrap();
+        let need =
+            (self.stream_sample_rate as f32 * shared.channels as f32 * PRELOAD_READY_SECS) as usize;
+        Some(shared.eof || shared.queue.len() >= need)
+    }
+
+    /// Gibt eine vorgeladene Voice frei. `true`, wenn eine da war.
+    pub fn unload_voice(&mut self, cue_id: Uuid) -> bool {
+        match self.preloaded.remove(&cue_id) {
+            Some(pre) => {
+                let _ = pre.voice.control.send(AudioControl::Stop);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Gibt alle nicht festgehaltenen Vorladungen außer `keep` frei;
+    /// liefert die freigegebenen Cue-IDs.
+    pub fn retain_preloads(&mut self, keep: &std::collections::HashSet<Uuid>) -> Vec<Uuid> {
+        let drop_ids: Vec<Uuid> = self
+            .preloaded
+            .iter()
+            .filter(|(id, pre)| !pre.pinned && !keep.contains(id))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &drop_ids {
+            self.unload_voice(*id);
+        }
+        drop_ids
+    }
+
+    /// Gibt alle Vorladungen frei; liefert ihre Cue-IDs.
+    pub fn unload_all_voices(&mut self) -> Vec<Uuid> {
+        let ids: Vec<Uuid> = self.preloaded.keys().copied().collect();
+        for id in &ids {
+            self.unload_voice(*id);
+        }
+        ids
+    }
+
+    /// Ist für `cue_id` eine Voice vorgeladen?
+    pub fn is_voice_preloaded(&self, cue_id: Uuid) -> bool {
+        self.preloaded.contains_key(&cue_id)
+    }
+
+    /// Voice + Decoder-Thread anlegen (noch nicht im Mixer).
+    fn spawn_voice(
+        &mut self,
+        cue_id: Uuid,
+        path: &str,
+        seek: Duration,
+        route: Option<AudioRoute>,
+        paused: bool,
+    ) -> Result<AudioVoice, String> {
         // Cue-Layout: Route (Kanäle/Patch/Pan) oder Stream-Layout als Default.
         // Ohne Route: Stream-Layout, Kanal n → Kanal n (höchstens 16 Kanäle).
         let route = route.unwrap_or_else(|| {
@@ -321,7 +459,7 @@ impl AudioBackend {
             masks,
             pan,
             volume: 1.0,
-            paused: false,
+            paused,
             eof: false,
             finished: false,
             drained_frames: 0,
@@ -336,10 +474,7 @@ impl AudioBackend {
                 decode_loop(&path, seek, &voice_dec, &rx, rate, voice_channels);
             })
             .map_err(|e| format!("spawn decoder thread: {e}"))?;
-        self.mixer.lock().unwrap().insert(cue_id, voice.clone());
-        self.voices
-            .insert(cue_id, AudioVoice { voice, control: tx });
-        Ok(())
+        Ok(AudioVoice { voice, control: tx })
     }
 
     /// Pausiert eine Voice (Mixer gibt Stille aus, Position friert ein).
@@ -386,6 +521,24 @@ impl AudioBackend {
         }
     }
 
+    /// Springt um `delta` vorwärts, ohne den Decoder neu zu öffnen: die
+    /// Samples werden aus dem Puffer verworfen (kein Aussetzer). `false`,
+    /// wenn so viel noch nicht gepuffert ist – dann bleibt nur [`Self::seek`].
+    pub fn skip_ahead(&mut self, cue_id: Uuid, delta: Duration) -> bool {
+        let Some(v) = self.voices.get(&cue_id) else {
+            return false;
+        };
+        let mut shared = v.voice.lock().unwrap();
+        let frames = (delta.as_secs_f64() * f64::from(self.stream_sample_rate)).round() as usize;
+        let samples = frames * shared.channels;
+        if shared.queue.len() < samples {
+            return false;
+        }
+        shared.queue.drain(..samples);
+        shared.drained_frames += frames as u64;
+        true
+    }
+
     /// Medien-Position (sample-genau aus den gedrainten Frames).
     pub fn position(&self, cue_id: Uuid) -> Option<Duration> {
         let v = self.voices.get(&cue_id)?;
@@ -406,6 +559,13 @@ impl AudioBackend {
     /// Anzahl laufender Voices.
     pub fn voice_count(&self) -> usize {
         self.voices.len()
+    }
+}
+
+impl Drop for AudioBackend {
+    /// Vorgeladene Decoder beenden (sie hängen an keinem Mixer).
+    fn drop(&mut self) {
+        self.unload_all_voices();
     }
 }
 

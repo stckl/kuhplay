@@ -13,6 +13,7 @@
 //! Siehe [`companion`].
 
 pub mod companion;
+pub mod dmx_in;
 pub mod midi;
 pub mod osc;
 pub mod web;
@@ -435,8 +436,11 @@ pub struct TimecodeInfo {
     pub display: String,
     /// Zeitpunkt in Millisekunden.
     pub ms: u64,
-    /// Bildrate (ganzzahlig).
+    /// Bildrate (Zählbasis: 24, 25 oder 30).
     pub fps: u32,
+    /// Bildrate als Text („29.97 DF", „23.976 fps" …).
+    #[serde(default)]
+    pub fps_label: String,
     /// Wie lange der letzte Empfang her ist (läuft der Timecode noch?).
     pub age_ms: u64,
 }

@@ -8,7 +8,8 @@
 //!
 //! Belegung:
 //!
-//! * Space = GO, Esc = Panic All, `[` = Pause All, `]` = Resume All
+//! * Space = GO, Esc = Panic All (2× Esc = harter Stopp), ⇧Esc = Vollbild-Ausgabe verlassen,
+//!   `[` = Pause All, `]` = Resume All
 //! * ⌘0 Group, ⌘1 Audio, ⌘3 Video, ⌘5 Text, ⌘6 Light, ⌘7 Fade, ⌘8 Network, ⌘9 MIDI
 //! * ⌘I/⌘K/⌘L = Inspector/Toolbox/Lists & Carts, ⌘F = Find, ⌘G = Find Next
 //! * ⌘N/⌘O/⌘S/⇧⌘S/⌘, /⌘Q = Datei-Menü
@@ -25,8 +26,10 @@ use crate::core::CueType;
 pub enum ShortcutAction {
     /// GO (nächster armed Cue).
     Go,
-    /// Panic: alles sofort stoppen (Esc).
+    /// Panic (Esc): ausblenden über die Panic-Zeit; zweites Esc = harter Stopp.
     PanicAll,
+    /// Vollbild-Ausgabe verlassen (⇧Esc).
+    CloseOutput,
     /// Pause All (`[`).
     PauseAll,
     /// Resume All (`]`).
@@ -129,6 +132,13 @@ pub const ALL: &[Shortcut] = &[
         key: Some(Key::Escape),
         modifiers: mods(false, false, false),
         label: "Panic All",
+    },
+    Shortcut {
+        group: "Playback",
+        action: ShortcutAction::CloseOutput,
+        key: Some(Key::Escape),
+        modifiers: mods(false, false, true),
+        label: "Leave Fullscreen Output",
     },
     Shortcut {
         group: "Playback",
@@ -611,6 +621,10 @@ mod tests {
         assert_eq!(
             shortcut_for(ShortcutAction::PanicAll).unwrap().display(),
             "Esc"
+        );
+        assert_eq!(
+            shortcut_for(ShortcutAction::CloseOutput).unwrap().display(),
+            "Shift+Esc"
         );
         assert_eq!(
             shortcut_for(ShortcutAction::OpenShow).unwrap().display(),

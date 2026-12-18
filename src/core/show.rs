@@ -59,6 +59,29 @@ pub struct ShowDocument {
     /// bleibt die aktuelle Anordnung.
     #[serde(default)]
     pub layouts: Option<ModeLayouts>,
+    /// Video-Ausgabe (Off / Preview Windows / Displays-Vollbild); `None` =
+    /// ältere Show, dann gilt der Start-Default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_mode: Option<OutputMode>,
+    /// DMX-Fernsteuerung (Art-Net/sACN-Eingang vom Lichtpult).
+    #[serde(default)]
+    pub dmx_remote: crate::core::DmxRemoteConfig,
+    /// Timecode: Eingang (LTC/MTC), Generator und Ausgänge (LTC/MTC).
+    #[serde(default)]
+    pub timecode: crate::core::TimecodeConfig,
+}
+
+/// Wohin Stages ausgegeben werden (wird mit der Show gespeichert).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OutputMode {
+    /// Keine automatische Ausgabe; einzelne Stages lassen sich von Hand öffnen.
+    #[default]
+    Off,
+    /// Ein Vorschau-Fenster pro Screen (Arbeit an einem einzelnen Display).
+    Preview,
+    /// Vollbild auf den Displays.
+    Displays,
 }
 
 /// Welche Bereiche des Fensters sichtbar sind.
@@ -205,6 +228,9 @@ impl ShowDocument {
             audio_patch: AudioPatch::default(),
             panic_duration_ms: DEFAULT_PANIC_DURATION_MS,
             layouts: None,
+            output_mode: None,
+            dmx_remote: Default::default(),
+            timecode: Default::default(),
         }
     }
 

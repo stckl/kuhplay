@@ -3613,3 +3613,91 @@ fn loading_a_show_saved_mid_run_resets_cue_states() {
     assert_eq!(group.children[0].status, kuhplay::core::CueStatus::Standby);
     let _ = std::fs::remove_file(path);
 }
+
+// --- Esc wie in QLab -------------------------------------------------------
+
+/// App mit einem laufenden Audio-Cue und langer Panic-Zeit.
+fn app_with_running_audio() -> ShowApp {
+    let mut app = ShowApp::new(kuhplay::engine::spawn_mock_engine());
+    let mut list = kuhplay::core::CueList::new();
+    for number in ["1", "2"] {
+        let mut cue = Cue::new(number, "Audio", CueType::Audio);
+        cue.target_path = Some("/test/audio.wav".to_string());
+        cue.duration = Duration::from_secs(60);
+        list.add(cue);
+    }
+    *app.carts.active_mut() = list;
+    app.go_now();
+    app.poll_engine_events();
+    app.panic_duration = Duration::from_secs(30);
+    assert_eq!(app.carts.running_count(), 1);
+    app
+}
+
+fn esc(modifiers: egui::Modifiers, repeat: bool) -> egui::Event {
+    egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat,
+        modifiers,
+    }
+}
+
+fn esc_release() -> egui::Event {
+    egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: false,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+/// Esc in der Vollbild-Ausgabe ist Panic und lässt die Ausgabe stehen.
+#[test]
+fn escape_panics_and_keeps_fullscreen_output() {
+    let ctx = egui::Context::default();
+    let mut app = app_with_running_audio();
+    app.set_output_mode(kuhplay::gui::OutputMode::Displays);
+    run_hotkeys(&mut app, &ctx, vec![esc(egui::Modifiers::NONE, false)], 1.0);
+    assert_eq!(app.output_mode, kuhplay::gui::OutputMode::Displays);
+    assert_eq!(app.carts.running_count(), 1, "blendet erst aus");
+    run_hotkeys(&mut app, &ctx, vec![esc_release()], 1.1);
+    run_hotkeys(&mut app, &ctx, vec![esc(egui::Modifiers::NONE, false)], 1.2);
+    assert_eq!(app.carts.running_count(), 0, "zweites Esc = harter Stopp");
+    assert_eq!(app.output_mode, kuhplay::gui::OutputMode::Displays);
+}
+
+/// Eine gehaltene Esc-Taste (Auto-Repeat) ist kein Doppel-Esc.
+#[test]
+fn held_escape_is_not_a_hard_stop() {
+    let ctx = egui::Context::default();
+    let mut app = app_with_running_audio();
+    run_hotkeys(&mut app, &ctx, vec![esc(egui::Modifiers::NONE, false)], 1.0);
+    run_hotkeys(&mut app, &ctx, vec![esc(egui::Modifiers::NONE, true)], 1.5);
+    assert_eq!(app.carts.running_count(), 1, "blendet weiter aus");
+}
+
+/// ⇧Esc verlässt das Vollbild (Vorschau), die Show merkt sich „Displays".
+#[test]
+fn shift_escape_leaves_fullscreen_without_panic() {
+    let ctx = egui::Context::default();
+    let mut app = app_with_running_audio();
+    app.set_output_mode(kuhplay::gui::OutputMode::Displays);
+    run_hotkeys(
+        &mut app,
+        &ctx,
+        vec![esc(egui::Modifiers::SHIFT, false)],
+        1.0,
+    );
+    assert_eq!(app.output_mode, kuhplay::gui::OutputMode::Preview);
+    assert_eq!(
+        app.saved_output_mode(),
+        Some(kuhplay::gui::OutputMode::Displays)
+    );
+    // Kein Panic: ein Esc danach blendet erst aus.
+    run_hotkeys(&mut app, &ctx, vec![esc_release()], 1.1);
+    run_hotkeys(&mut app, &ctx, vec![esc(egui::Modifiers::NONE, false)], 1.2);
+    assert_eq!(app.carts.running_count(), 1);
+}

@@ -827,14 +827,13 @@ impl CueList {
     /// („timecode trigger"). Rückgabe: die dabei erzeugten Engine-Commands.
     /// Top-Level-Cues only (Gruppen-Kinder feuern über ihre Gruppe).
     pub fn receive_timecode(&mut self, tc: Timecode) -> Vec<EngineCommand> {
-        let tc_dur = tc.to_duration();
         let mut indices = Vec::new();
         for (index, cue) in self.cues.iter().enumerate() {
             if !cue.is_armed || cue.status != CueStatus::Standby {
                 continue;
             }
             if let Some(trigger) = cue.tc_trigger {
-                if trigger.to_duration() <= tc_dur {
+                if tc.reached(trigger) {
                     indices.push(index);
                 }
             }
@@ -1295,6 +1294,59 @@ impl CueList {
                     self.cues[t].is_armed = armed;
                 }
             }
+            ControlAction::Jump => {
+                let Some(t) = self.find_index_by_number(target_number.as_deref()) else {
+                    let _ = self.cues[index].transition_status(CueStatus::Error);
+                    return;
+                };
+                let (limit, start, done) = {
+                    let cue = &self.cues[index];
+                    (cue.jump_limit, cue.jump_start, cue.jump_done)
+                };
+                if limit.is_some_and(|limit| done >= limit) {
+                    // Zähler aufgebraucht: kein Sprung, die Liste läuft nach
+                    // dem Sprung-Cue weiter (Playhead steht schon dahinter).
+                } else {
+                    self.cues[index].jump_done = done + 1;
+                    self.jump_to(index, t, start, commands);
+                    // Solange gesprungen wird, bleibt der Sprung-Cue in Standby:
+                    // Beim nächsten Durchlauf (GO oder Auto-Continue) feuert er
+                    // erneut und zählt weiter.
+                    let _ = self.cues[index].transition_status(CueStatus::Standby);
+                    return;
+                }
+            }
+            ControlAction::ResetCounter => {
+                match self.find_index_by_number(target_number.as_deref()) {
+                    Some(t) => self.cues[t].reset_jump_counters(),
+                    None if target_number.as_deref().is_none_or(str::is_empty) => {
+                        self.reset_jump_counters();
+                    }
+                    None => {
+                        let _ = self.cues[index].transition_status(CueStatus::Error);
+                        return;
+                    }
+                }
+            }
+            ControlAction::TimecodeStart
+            | ControlAction::TimecodeStop
+            | ControlAction::TimecodeSet
+            | ControlAction::TimecodeReset => {
+                use crate::core::TimecodeGenAction as G;
+                let action = match action {
+                    ControlAction::TimecodeStart => G::Start,
+                    ControlAction::TimecodeStop => G::Stop,
+                    ControlAction::TimecodeReset => G::Reset,
+                    _ => match self.cues[index].timecode_value {
+                        Some(tc) => G::Set(tc),
+                        None => {
+                            let _ = self.cues[index].transition_status(CueStatus::Error);
+                            return;
+                        }
+                    },
+                };
+                commands.push(EngineCommand::TimecodeGenerator { action });
+            }
             ControlAction::NextSlide | ControlAction::PrevSlide => {
                 // Manuelles Schalten einer Diashow (Ziel erforderlich).
                 let nav = if action == ControlAction::NextSlide {
@@ -1322,6 +1374,63 @@ impl CueList {
             CueStatus::Playing | CueStatus::Standby
         ) {
             let _ = self.cues[index].transition_status(CueStatus::Completed);
+        }
+    }
+
+    /// Sprung von Cue `from` auf Cue `target`: Die Cues dazwischen (inkl. Ziel)
+    /// stehen wieder auf Standby, damit sie erneut laufen – auch per
+    /// Auto-Continue. Sprung-Cues dazwischen beginnen ihren Zähler neu
+    /// (verschachtelte Loops). `start`: das Ziel gleich starten.
+    fn jump_to(
+        &mut self,
+        from: usize,
+        target: usize,
+        start: bool,
+        commands: &mut Vec<EngineCommand>,
+    ) {
+        let (lo, hi) = (target.min(from), target.max(from));
+        for i in lo..=hi {
+            if i == from {
+                continue;
+            }
+            let cue = &mut self.cues[i];
+            if cue.is_jump() {
+                cue.jump_done = 0;
+            }
+            // Laufende Cues (z. B. ein Hintergrund-Loop) laufen weiter; nur
+            // das Ziel selbst startet neu.
+            if i == target && cue.status.is_active() {
+                let id = cue.id;
+                commands.extend(self.stop_running(id));
+                self.restarted.insert(id);
+                self.cues[i].reset_status_recursive();
+            } else if !cue.status.is_active() {
+                cue.reset_status_recursive();
+            }
+        }
+        self.cursor = target;
+        if !start {
+            return;
+        }
+        let id = self.cues[target].id;
+        if !self.cues[target].is_armed {
+            return;
+        }
+        self.cursor = target + 1;
+        self.select_id(Some(id));
+        self.trigger_at(target, commands);
+        // Rückwärts-Sprung: die Kette endet vor dem Sprung-Cue; den feuert
+        // erst das nächste GO bzw. das Ende des letzten Cues davor.
+        let limit = if target < from { from } else { usize::MAX };
+        if let Some(last) = self.continue_chain_until(target, limit, commands) {
+            self.cursor = self.cursor.max(last + 1);
+        }
+    }
+
+    /// Setzt alle Sprung-Zähler der Liste zurück.
+    pub fn reset_jump_counters(&mut self) {
+        for cue in &mut self.cues {
+            cue.reset_jump_counters();
         }
     }
 
@@ -1527,6 +1636,17 @@ impl CueList {
         index: usize,
         commands: &mut Vec<EngineCommand>,
     ) -> Option<usize> {
+        self.continue_chain_until(index, usize::MAX, commands)
+    }
+
+    /// Wie [`Self::continue_chain_from`], feuert aber nur Cues vor `limit`
+    /// (Loop-Sprung: die Kette endet vor dem Sprung-Cue).
+    fn continue_chain_until(
+        &mut self,
+        index: usize,
+        limit: usize,
+        commands: &mut Vec<EngineCommand>,
+    ) -> Option<usize> {
         const MAX_CHAIN: usize = 100;
         let mut current = index;
         let mut last_fired: Option<usize> = None;
@@ -1549,6 +1669,7 @@ impl CueList {
                 .skip(current + 1)
                 .find(|(_, c)| c.is_armed && c.status == CueStatus::Standby)
                 .map(|(i, _)| i)
+                .filter(|&i| i < limit)
             else {
                 return last_fired;
             };
@@ -1909,6 +2030,7 @@ impl CueList {
         self.cursor = 0;
         for cue in &mut self.cues {
             cue.reset_status_recursive();
+            cue.reset_jump_counters();
         }
     }
 }
@@ -2545,6 +2667,120 @@ mod tests {
             outcome.index, 2,
             "nächster GO triggert das Ziel (überspringt \"2\")"
         );
+    }
+
+    /// Liste 1, 2 (Auto-Continue), 3 = Sprung auf 1 (`limit`), 4.
+    fn loop_list(limit: Option<u32>) -> CueList {
+        let mut list = CueList::new();
+        list.add(audio("1"));
+        let mut two = audio("2");
+        two.continue_mode = ContinueMode::AutoContinue;
+        list.add(two);
+        let mut jump = Cue::new("3", "Loop", CueType::Control)
+            .with_control(ControlAction::Jump)
+            .with_control_target("1");
+        jump.jump_limit = limit;
+        list.add(jump);
+        list.add(audio("4"));
+        list
+    }
+
+    /// Spielt Cue `number` zu Ende (Engine-Feedback) und liefert, was danach
+    /// gestartet wurde.
+    fn finish(list: &mut CueList, number: &str) -> Vec<EngineCommand> {
+        let id = list.cues().iter().find(|c| c.number == number).unwrap().id;
+        let _ = list.set_status(id, CueStatus::Playing);
+        list.set_status_with_follow(id, CueStatus::Completed).1
+    }
+
+    fn started(commands: &[EngineCommand], list: &CueList) -> Vec<String> {
+        commands
+            .iter()
+            .filter_map(|c| match c {
+                EngineCommand::Play { cue_id, .. } => list
+                    .cues()
+                    .iter()
+                    .find(|q| q.id == *cue_id)
+                    .map(|q| q.number.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn jump_loops_count_times_then_continues() {
+        let mut list = loop_list(Some(2));
+        let jump = 2;
+        for round in 1..=2 {
+            // 1 per GO (erste Runde) bzw. vom Sprung gestartet.
+            if round == 1 {
+                list.go().unwrap();
+            }
+            finish(&mut list, "1");
+            list.go().unwrap(); // 2
+            let cmds = finish(&mut list, "2"); // Auto-Continue → Sprung → 1
+            assert_eq!(started(&cmds, &list), vec!["1"], "Runde {round}");
+            assert_eq!(list.cues()[jump].jump_done, round);
+            assert_eq!(
+                list.cues()[jump].jump_counter_label().unwrap(),
+                format!("{round}/2")
+            );
+        }
+        // Dritter Durchlauf: Zähler voll → kein Sprung, weiter mit 4.
+        finish(&mut list, "1");
+        list.go().unwrap();
+        finish(&mut list, "2");
+        assert_eq!(list.cues()[jump].status, CueStatus::Completed);
+        assert_eq!(list.cues()[jump].jump_done, 2);
+        assert_eq!(list.standby().map(|c| c.number.as_str()), Some("4"));
+    }
+
+    #[test]
+    fn endless_jump_keeps_counting() {
+        let mut list = loop_list(None);
+        list.go().unwrap();
+        for round in 1..=7u32 {
+            finish(&mut list, "1");
+            list.go().unwrap();
+            let cmds = finish(&mut list, "2");
+            assert_eq!(started(&cmds, &list), vec!["1"]);
+            assert_eq!(list.cues()[2].jump_done, round);
+        }
+        assert_eq!(list.cues()[2].jump_counter_label().unwrap(), "7/∞");
+    }
+
+    #[test]
+    fn jump_without_start_only_moves_playhead() {
+        let mut list = loop_list(Some(1));
+        list.cues_mut()[2].jump_start = false;
+        list.go().unwrap();
+        finish(&mut list, "1");
+        list.go().unwrap();
+        let cmds = finish(&mut list, "2");
+        assert!(started(&cmds, &list).is_empty());
+        assert_eq!(list.cursor(), 0, "Playhead steht auf dem Ziel");
+        assert_eq!(list.cues()[0].status, CueStatus::Standby);
+    }
+
+    #[test]
+    fn counter_resets_by_cue_and_by_reset() {
+        let mut list = loop_list(Some(1));
+        list.add(
+            Cue::new("5", "Reset Loop", CueType::Control)
+                .with_control(ControlAction::ResetCounter)
+                .with_control_target("3"),
+        );
+        list.go().unwrap();
+        finish(&mut list, "1");
+        list.go().unwrap();
+        finish(&mut list, "2");
+        assert_eq!(list.cues()[2].jump_done, 1);
+        let reset = list.cues()[4].id;
+        list.trigger_id(reset);
+        assert_eq!(list.cues()[2].jump_done, 0, "Reset-Counter-Cue");
+        list.cues_mut()[2].jump_done = 1;
+        list.reset();
+        assert_eq!(list.cues()[2].jump_done, 0, "Reset der Liste");
     }
 
     #[test]
