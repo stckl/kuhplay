@@ -58,6 +58,10 @@ use crate::remote::{
 };
 
 use super::shortcuts::ShortcutAction;
+
+mod qlab_actions;
+pub use qlab_actions::{draw_quick_dialog, InspectorFocus, QuickDialog, QuickDialogKind};
+
 use super::{
     audition_window, cue_table, footer, inspector, masthead, menu_bar, shortcuts, sidebar,
     stage_view, status_window, target_search, theme, toolbox,
@@ -317,6 +321,16 @@ pub struct ShowApp {
     panic_deadline: Option<std::time::Instant>,
     /// Eigene Fade-IDs von Panic; ihre Engine-Events betreffen keinen Cue.
     panic_fade_ids: std::collections::HashSet<Uuid>,
+    /// S (Panic Selected): ausblendende Cues und wann sie stoppen.
+    selected_panic: Option<(Vec<Uuid>, std::time::Instant)>,
+    /// V (Preview): als Vorschau gestartete Cues – lösen keine Ketten aus.
+    previewing: HashSet<Uuid>,
+    /// ⌘T (Load to Time): Startposition je Cue bis zu seinem Start.
+    load_to: HashMap<Uuid, Duration>,
+    /// Offener Eingabe-Dialog (⌘R, ⌘J, ⇧⌘J, ⌘T).
+    pub quick_dialog: Option<QuickDialog>,
+    /// Inspector-Feld, das beim nächsten Zeichnen den Fokus bekommt (O, T).
+    pub inspector_focus: Option<InspectorFocus>,
     /// Cues, die die Engine als geladen gemeldet hat.
     loaded_cues: std::collections::HashSet<Uuid>,
     /// Geräteliste der Audio-Seite; `None` = beim nächsten Öffnen neu abfragen.
@@ -708,6 +722,11 @@ impl ShowApp {
             panic_duration: Duration::from_millis(crate::core::DEFAULT_PANIC_DURATION_MS),
             panic_deadline: None,
             panic_fade_ids: Default::default(),
+            selected_panic: None,
+            previewing: HashSet::new(),
+            load_to: HashMap::new(),
+            quick_dialog: None,
+            inspector_focus: None,
             loaded_cues: Default::default(),
             audio_devices: None,
             remote_config: RemoteConfig::default(),
@@ -1286,7 +1305,6 @@ impl ShowApp {
     /// Fade-Befehle für alle aktiven Cues aller Carts. Die Fades laufen unter
     /// eigenen IDs, damit ihr Ende keinen Cue-Status ändert.
     fn panic_fade_commands(&mut self) -> Vec<EngineCommand> {
-        use crate::core::{FadeCurve, FadeParam};
         fn collect(cues: &[Cue], out: &mut Vec<(Uuid, CueType, f32)>) {
             for cue in cues {
                 if cue.status.is_active() {
@@ -1299,9 +1317,20 @@ impl ShowApp {
         for index in 0..self.carts.cart_count() {
             collect(self.carts.cart(index).cues(), &mut active);
         }
-        self.panic_fade_ids.clear();
+        let active: Vec<(Uuid, CueType)> = active.into_iter().map(|(id, t, _)| (id, t)).collect();
+        self.fade_out_commands(&active, true)
+    }
+
+    /// Fade-auf-0-Befehle (Lautstärke/Deckkraft je Typ) über die Panic-Zeit
+    /// für `active`. Die Fades laufen unter eigenen IDs (`panic_fade_ids`;
+    /// `clear` = vorherige vergessen), damit ihr Ende keinen Status ändert.
+    fn fade_out_commands(&mut self, active: &[(Uuid, CueType)], clear: bool) -> Vec<EngineCommand> {
+        use crate::core::{FadeCurve, FadeParam};
+        if clear {
+            self.panic_fade_ids.clear();
+        }
         let mut commands = Vec::new();
-        for (id, cue_type, _volume) in active {
+        for &(id, cue_type) in active {
             let params: &[FadeParam] = match cue_type {
                 CueType::Audio => &[FadeParam::Volume],
                 CueType::Video => &[FadeParam::Volume, FadeParam::Opacity],
@@ -2263,6 +2292,23 @@ impl ShowApp {
                 self.broadcast_remote_event(RemoteEvent::Panicked);
             }
             RemoteCommand::PauseAll => self.pause_all(),
+            RemoteCommand::TimecodeStart => {
+                self.timecode_action(crate::core::TimecodeGenAction::Start)
+            }
+            RemoteCommand::TimecodeStop => {
+                self.timecode_action(crate::core::TimecodeGenAction::Stop)
+            }
+            RemoteCommand::TimecodeReset => {
+                self.timecode_action(crate::core::TimecodeGenAction::Reset)
+            }
+            RemoteCommand::TimecodeSet { value } => {
+                match crate::core::Timecode::parse_hmsf(&value, self.timecode.gen_fps) {
+                    Some(tc) => self.timecode_action(crate::core::TimecodeGenAction::Set(tc)),
+                    None => {
+                        self.last_error = Some(format!("Timecode Set: invalid value \"{value}\""))
+                    }
+                }
+            }
             RemoteCommand::ResumeAll => self.resume_all(),
             RemoteCommand::Reset => self.reset_all(),
             RemoteCommand::GoTo { cue } => match self.carts.go_to_number(&cue) {
@@ -2846,14 +2892,31 @@ impl ShowApp {
         }
         .to_string();
         if let Some((tc, at)) = self.last_timecode {
-            status.timecode = Some(Box::new(crate::remote::TimecodeInfo {
-                display: tc.to_string(),
-                ms: tc.to_duration().as_millis() as u64,
-                fps: tc.fps.frames_per_second() as u32,
-                fps_label: tc.fps.label().to_string(),
-                age_ms: at.elapsed().as_millis() as u64,
-            }));
+            let age = at.elapsed();
+            let source = self
+                .last_timecode_source
+                .map(|s| s.label())
+                .unwrap_or("OSC");
+            status.timecode = Some(Box::new(crate::remote::TimecodeInfo::new(
+                tc,
+                age,
+                age < Duration::from_secs(1),
+                source,
+            )));
         }
+        let (out, running) = self.generator_timecode();
+        let outputs = match (self.timecode.ltc_out, self.timecode.mtc_out) {
+            (true, true) => "LTC+MTC",
+            (true, false) => "LTC",
+            (false, true) => "MTC",
+            (false, false) => "",
+        };
+        status.timecode_out = Some(Box::new(crate::remote::TimecodeInfo::new(
+            out,
+            Duration::ZERO,
+            running,
+            outputs,
+        )));
         status
     }
 
@@ -4003,7 +4066,20 @@ impl ShowApp {
                     .then_some(*cue_id),
                 _ => None,
             };
+            // Load to Time (⌘T): Start an der geladenen Stelle.
+            let load_to = match &command {
+                EngineCommand::Play { cue_id, .. } => {
+                    self.load_to
+                        .remove(cue_id)
+                        .map(|position| EngineCommand::Seek {
+                            cue_id: *cue_id,
+                            position,
+                        })
+                }
+                _ => None,
+            };
             let mut outgoing = vec![command];
+            outgoing.extend(load_to);
             outgoing.extend(hold.map(|cue_id| EngineCommand::HoldLastFrame { cue_id }));
             for command in outgoing {
                 if let Err(err) = self.engine.send(command) {
@@ -4333,6 +4409,12 @@ impl ShowApp {
             // Auto-Continue/-Follow: der nächste Cue gehört zum selben GO.
             chained = cue.continue_mode != crate::core::ContinueMode::Off;
         }
+        // Load to Time: ab der geladenen Stelle vorladen (wie der Start).
+        for item in &mut items {
+            if let Some(at) = self.load_to.get(&item.cue_id) {
+                item.seek += *at;
+            }
+        }
         items
     }
 
@@ -4437,6 +4519,7 @@ impl ShowApp {
         {
             self.panic_now();
         }
+        self.finish_selected_panic();
         while let Some(event) = self.engine.try_recv_event() {
             got_event = true;
             if let EngineEvent::Started { cue_id, .. }
@@ -4602,6 +4685,16 @@ impl ShowApp {
     /// Status anwenden + Auto-Follow („Cue Sequences": bei `Completed`
     /// feuert der nächste Cue, wenn dieser auf Auto-Follow steht).
     fn apply_status_with_follow(&mut self, cue_id: Uuid, status: CueStatus) {
+        // Vorschau (V): Status ja, Auto-Continue/-Follow nein.
+        if self.is_previewing(cue_id) {
+            if !status.is_active() {
+                self.previewing.remove(&cue_id);
+            }
+            if let Err(err) = self.carts.set_status(cue_id, status) {
+                tracing::warn!(%cue_id, %err, "status update rejected by state machine");
+            }
+            return;
+        }
         let (result, follow_commands) = self.carts.set_status_with_follow(cue_id, status);
         if let Err(err) = result {
             tracing::warn!(%cue_id, %err, "status update rejected by state machine");
@@ -4731,13 +4824,24 @@ impl ShowApp {
                 |t| matches!(t, crate::core::CueTrigger::Hotkey(h) if names.iter().any(|n| n == h)),
             );
         }
+        // Einzeltasten wie S/P/L/V: ein Cue-Hotkey auf derselben Taste hat
+        // Vorrang (sonst würde beides auslösen).
+        let cue_hotkeys = self.cue_hotkey_names();
         ctx.input(|i| {
             // Eine zentrale Tabelle (docs/TODO-offen.md Phase 5): Menüanzeige,
             // Shortcuts-Fenster und dieses Verhalten lesen alle aus
             // `shortcuts::ALL` – so kann nichts auseinanderlaufen.
             for sc in shortcuts::ALL {
                 let Some(key) = sc.key else { continue };
+                // `=`, `-`, `>`, `<` kommen layoutunabhängig als Zeichen (unten).
+                if sc.action.typed_char().is_some() {
+                    continue;
+                }
                 if !i.key_pressed(key) || !sc.matches(key, &i.modifiers) {
+                    continue;
+                }
+                let plain = !(sc.modifiers.command || sc.modifiers.alt || sc.modifiers.ctrl);
+                if plain && key != Key::Space && cue_hotkeys.contains(&format!("{key:?}")) {
                     continue;
                 }
                 // Esc wie in QLab: einmal = Panic, zweimal = harter Stopp.
@@ -4746,6 +4850,20 @@ impl ShowApp {
                     continue;
                 }
                 matched.push(sc.action);
+            }
+            if !(i.modifiers.command || i.modifiers.ctrl || i.modifiers.alt) {
+                for event in &i.events {
+                    let egui::Event::Text(text) = event else {
+                        continue;
+                    };
+                    for sc in shortcuts::ALL {
+                        if sc.action.typed_char() == Some(text.as_str())
+                            && !matched.contains(&sc.action)
+                        {
+                            matched.push(sc.action);
+                        }
+                    }
+                }
             }
         });
         // Esc im Vollbild-Ausgabefenster (eigener Fokus) zählt wie Esc hier.
@@ -4934,6 +5052,16 @@ impl ShowApp {
                     if !ids.is_empty() {
                         self.group_cues(&ids);
                     }
+                }
+                // Wie QLab (Einzeltasten und ⌘-Kürzel): nie beim Tippen.
+                other => {
+                    if text_input {
+                        continue;
+                    }
+                    if other == ShortcutAction::AuditionGo {
+                        consume_space = true;
+                    }
+                    self.run_qlab_action(other, ctx);
                 }
             }
         }
@@ -5183,6 +5311,7 @@ impl ShowApp {
         // „Keyboard Shortcuts"-Fenster (Help-Menü, docs/TODO-offen.md Phase 5):
         // rendert dieselbe zentrale Tabelle wie Menüs und Hotkeys.
         shortcuts::draw_window(ctx, &mut self.ui.shortcuts_open);
+        draw_quick_dialog(ctx, self);
 
         // „File Target Search" (Tools-Menü, Workflow-Tool).
         target_search::draw(ctx, self);

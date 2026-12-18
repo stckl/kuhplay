@@ -1326,11 +1326,16 @@ fn shortcuts_window_renders_central_table() {
     assert!(output_has_exact_text(&out, "GO"), "Aktion GO fehlt");
     assert!(output_has_exact_text(&out, "Space"), "Taste Space fehlt");
     assert!(output_has_exact_text(&out, "Esc"), "Taste Esc fehlt");
-    // Datei-Gruppe (im sichtbaren Bereich): Kürzel „⌘N“ aus der Tabelle.
-    // (⌘F/⌘1/⌫ liegen tiefer in der ScrollArea und sind in den Unit-Tests
-    // von `shortcuts.rs` abgedeckt.)
-    assert!(output_has_exact_text(&out, "⌘N"), "⌘N fehlt");
-    assert!(output_has_exact_text(&out, "File"), "Gruppe File fehlt");
+    // QLab-Kürzel der Playback-Gruppe (sichtbarer Bereich; tiefere Gruppen
+    // wie File/Edit sind in den Unit-Tests von `shortcuts.rs` abgedeckt).
+    assert!(
+        output_has_exact_text(&out, "Opt+Space"),
+        "Audition GO fehlt"
+    );
+    assert!(
+        output_has_exact_text(&out, "Panic Selected (2× = Hard Stop)"),
+        "Panic Selected fehlt"
+    );
 }
 
 /// Find-Leiste über der Cue-Liste: sichtbar, Treffer-Anzeige, kein Panic

@@ -43,6 +43,17 @@ pub enum RemoteCommand {
     ResumeAll,
     /// Reset: alle Cues stoppen + Playhead an den Anfang.
     Reset,
+    /// Timecode-Generator starten.
+    TimecodeStart,
+    /// Timecode-Generator anhalten.
+    TimecodeStop,
+    /// Timecode-Generator auf den Startwert zurück (steht dann).
+    TimecodeReset,
+    /// Timecode-Generator auf einen Wert setzen (`HH:MM:SS:FF`, bei
+    /// Drop-Frame auch `;`), in der eingestellten Bildrate.
+    TimecodeSet {
+        value: String,
+    },
     /// Einzelnen Cue starten (per Q-Nummer, z. B. "5.1").
     GoTo {
         cue: String,
@@ -427,6 +438,9 @@ pub struct RemoteStatus {
     /// Zuletzt empfangener externer Timecode (`None` = noch nie).
     #[serde(default)]
     pub timecode: Option<Box<TimecodeInfo>>,
+    /// Ausgehender Timecode (Generator, LTC/MTC-Ausgang).
+    #[serde(default)]
+    pub timecode_out: Option<Box<TimecodeInfo>>,
 }
 
 /// Externer Timecode (LTC/MTC/OSC-Eingang) für Remote-Anzeigen.
@@ -443,6 +457,47 @@ pub struct TimecodeInfo {
     pub fps_label: String,
     /// Wie lange der letzte Empfang her ist (läuft der Timecode noch?).
     pub age_ms: u64,
+    /// Fortlaufende Frame-Nummer (bei Drop-Frame die echte Anzahl) – mit
+    /// `rate` und `drop` lässt sich die Anzeige exakt weiterzählen.
+    #[serde(default)]
+    pub frames: u64,
+    /// Echte Bildrate (z. B. 29.97).
+    #[serde(default)]
+    pub rate: f64,
+    /// Drop-Frame-Zählung.
+    #[serde(default)]
+    pub drop: bool,
+    /// Läuft er? (Eingang: in der letzten Sekunde empfangen; Ausgang:
+    /// Generator läuft.)
+    #[serde(default)]
+    pub running: bool,
+    /// Eingang: Quelle (LTC/MTC/OSC/GEN). Ausgang: aktive Ausgänge
+    /// („LTC+MTC", „LTC", „MTC" oder leer).
+    #[serde(default)]
+    pub source: String,
+}
+
+impl TimecodeInfo {
+    /// Aus einem Timecode; `age` = wie alt der Wert ist.
+    pub fn new(
+        tc: crate::core::Timecode,
+        age: Duration,
+        running: bool,
+        source: impl Into<String>,
+    ) -> Self {
+        Self {
+            display: tc.to_string(),
+            ms: tc.to_duration().as_millis() as u64,
+            fps: tc.fps.frames_per_second() as u32,
+            fps_label: tc.fps.label().to_string(),
+            age_ms: age.as_millis() as u64,
+            frames: tc.frames,
+            rate: tc.fps.rate(),
+            drop: tc.fps.is_drop(),
+            running,
+            source: source.into(),
+        }
+    }
 }
 
 /// Output Route (Name + Testbild an/aus).
@@ -523,6 +578,7 @@ impl RemoteStatus {
             output_mode: String::new(),
             test_grid: false,
             timecode: None,
+            timecode_out: None,
         }
     }
 }
@@ -755,6 +811,7 @@ mod tests {
             output_mode: String::new(),
             test_grid: false,
             timecode: None,
+            timecode_out: None,
         };
         let json = serde_json::to_string_pretty(&status).unwrap();
         let back: RemoteStatus = serde_json::from_str(&json).unwrap();

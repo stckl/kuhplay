@@ -1455,6 +1455,25 @@ impl CueList {
         commands
     }
 
+    /// Vorschau (QLab „Preview"): startet den Top-Level-Cue `id` allein –
+    /// ohne Playhead-Bewegung und ohne Auto-Continue-Kette. Auto-Follow beim
+    /// Ende unterdrückt der Aufrufer. Rückgabe: Engine-Kommandos.
+    pub fn preview_id(&mut self, id: Uuid) -> Vec<EngineCommand> {
+        let mut commands = Vec::new();
+        let Some(index) = self.cues.iter().position(|c| c.id == id) else {
+            return commands;
+        };
+        if self.cues[index].status != CueStatus::Standby {
+            return commands;
+        }
+        if self.cues[index].validate_trigger().is_err() {
+            let _ = self.set_status(id, CueStatus::Error);
+            return commands;
+        }
+        self.trigger_at(index, &mut commands);
+        commands
+    }
+
     /// Triggert den Top-Level-Cue `index` samt Follow-Kette, ohne den Playhead
     /// zu bewegen (siehe [`Self::trigger_by_number`]).
     fn trigger_index(&mut self, index: usize, commands: &mut Vec<EngineCommand>) -> bool {

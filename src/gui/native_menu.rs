@@ -52,6 +52,7 @@ fn reserved_for_text_fields(action: ShortcutAction) -> bool {
             | ShortcutAction::SelectPrevious
             | ShortcutAction::SelectNext
             | ShortcutAction::ToggleFlag
+            | ShortcutAction::SelectAll
     )
 }
 
@@ -71,7 +72,14 @@ fn accelerator_for(action: ShortcutAction) -> Option<Accelerator> {
     if shortcut.modifiers.shift {
         text.push_str("Shift+");
     }
-    text.push_str(shortcut.key?.name());
+    // muda kennt Satzzeichen unter ihren Code-Namen.
+    let key = shortcut.key?;
+    text.push_str(match key {
+        egui::Key::OpenBracket => "BracketLeft",
+        egui::Key::CloseBracket => "BracketRight",
+        egui::Key::Equals => "Equal",
+        other => other.name(),
+    });
     Accelerator::from_str(&text).ok()
 }
 
@@ -217,8 +225,13 @@ impl NativeMenu {
                 &delete_numbers,
                 &flag,
                 &separator(),
+                &b.action("Select All", A::SelectAll),
+                &b.action("Renumber Selected Cues…", A::Renumber),
+                &b.action("Cycle Continue Mode", A::CycleContinue),
+                &separator(),
                 &b.action("Find…", A::Find),
                 &b.action("Find Next", A::FindNext),
+                &b.action("Find Previous", A::FindPrevious),
             ],
         )?;
 
@@ -238,7 +251,27 @@ impl NativeMenu {
             Command::Shortcut(A::ToggleInspector),
             Some(A::ToggleInspector),
         );
-        let view = Submenu::with_items("View", true, &[&toolbox, &masthead, &sidebar, &inspector])?;
+        let view = Submenu::with_items(
+            "View",
+            true,
+            &[
+                &toolbox,
+                &masthead,
+                &sidebar,
+                &inspector,
+                &separator(),
+                &b.action("Select Cue…", A::SelectCue),
+                &b.action("Move Playhead to Cue…", A::PlayheadToCue),
+                &b.action("Playhead to Next Sequence", A::NextSequence),
+                &b.action("Playhead to Previous Sequence", A::PreviousSequence),
+                &b.action("Expand All Groups", A::ExpandGroups),
+                &b.action("Collapse All Groups", A::CollapseGroups),
+                &separator(),
+                &b.action("Warnings / Workspace Status", A::Warnings),
+                &b.action("Edit Mode", A::EditMode),
+                &b.action("Show Mode", A::ShowMode),
+            ],
+        )?;
 
         let cues = Submenu::with_items(
             "Cues",
@@ -250,6 +283,13 @@ impl NativeMenu {
                 &b.action("Pause All", A::PauseAll),
                 &b.action("Resume All", A::ResumeAll),
                 &b.action("Reset All", A::ResetAll),
+                &separator(),
+                &b.action("Panic Selected", A::PanicSelected),
+                &b.action("Pause/Resume Selected", A::PauseResumeSelected),
+                &b.action("Load Selected", A::LoadSelected),
+                &b.action("Preview Selected", A::PreviewSelected),
+                &b.action("Audition GO", A::AuditionGo),
+                &b.action("Load to Time…", A::LoadToTime),
                 &separator(),
             ],
         )?;
@@ -263,7 +303,11 @@ impl NativeMenu {
             new_cues.push(item);
         }
 
-        let audition = b.check("Audition Mode", Command::ToggleAudition, None);
+        let audition = b.check(
+            "Audition Mode",
+            Command::ToggleAudition,
+            Some(A::ToggleAudition),
+        );
         let workspace = Submenu::with_items(
             "Workspace",
             true,
@@ -390,7 +434,7 @@ impl ShowApp {
             }
             Command::AddCue | Command::ToggleArmed => {}
             Command::ToggleMasthead => self.ui.masthead_visible = !self.ui.masthead_visible,
-            Command::ToggleAudition => self.audition_mode = !self.audition_mode,
+            Command::ToggleAudition => self.run_qlab_action(A::ToggleAudition, ctx),
             Command::KeyboardShortcuts => self.ui.shortcuts_open = true,
             Command::About => self.ui.about_open = true,
             Command::ExportWithMedia => self.export_show_with_media_dialog(),
@@ -431,7 +475,7 @@ impl ShowApp {
                     let ids = self.carts.active().selection().to_vec();
                     self.group_cues(&ids);
                 }
-                _ => {}
+                other => self.run_qlab_action(other, ctx),
             },
         }
     }

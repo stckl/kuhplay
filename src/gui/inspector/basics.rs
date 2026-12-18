@@ -107,6 +107,11 @@ pub fn draw_basics(ui: &mut egui::Ui, app: &mut ShowApp) {
                                  or drag a cue here from the cue list",
                             );
                         app.text_field_ids.insert(r.id);
+                        // T (wie QLab): Target bearbeiten.
+                        if app.inspector_focus == Some(crate::gui::app::InspectorFocus::Target) {
+                            r.request_focus();
+                            app.inspector_focus = None;
+                        }
                         // Cue aus der Liste hierher gezogen → seine Nummer.
                         if let Some(id) = super::dropped_cue(ui, &r) {
                             if let Some((_, number, _)) = suggestions
@@ -480,6 +485,11 @@ pub fn draw_basics(ui: &mut egui::Ui, app: &mut ShowApp) {
                     .desired_width(f32::INFINITY),
             );
             app.text_field_ids.insert(r.id);
+            // O (wie QLab): Notizen bearbeiten.
+            if app.inspector_focus == Some(crate::gui::app::InspectorFocus::Notes) {
+                r.request_focus();
+                app.inspector_focus = None;
+            }
         });
     });
 }

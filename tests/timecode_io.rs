@@ -190,3 +190,63 @@ fn timecode_settings_are_saved_with_the_show() {
     assert_eq!(other.timecode, cfg);
     assert_eq!(other.generator_timecode().0.fps, Fps::Fps30);
 }
+
+#[test]
+fn remote_status_shows_incoming_and_outgoing_timecode() {
+    use kuhplay::remote::RemoteCommand;
+    let mut app = ShowApp::new(spawn_mock_engine());
+    let mut cfg = app.timecode.clone();
+    cfg.gen_fps = Fps::Fps29_97Df;
+    cfg.ltc_out = true;
+    app.set_timecode_config(cfg);
+
+    // Generator per Remote (Companion) setzen und starten.
+    app.handle_remote_command(RemoteCommand::TimecodeSet {
+        value: "01:00:00;00".to_string(),
+    });
+    app.handle_remote_command(RemoteCommand::TimecodeStart);
+    let status = app.build_remote_status();
+    let out = status.timecode_out.expect("Ausgang im Status");
+    assert!(out.running);
+    assert!(
+        out.drop && out.display.starts_with("01:00:00;"),
+        "{}",
+        out.display
+    );
+    assert!((out.rate - 29.97).abs() < 0.01);
+    assert_eq!(out.source, "LTC");
+    assert_eq!(
+        out.frames,
+        Timecode::from_hmsf(1, 0, 0, 0, Fps::Fps29_97Df).frames
+    );
+    app.handle_remote_command(RemoteCommand::TimecodeStop);
+    assert!(!app.build_remote_status().timecode_out.unwrap().running);
+
+    // Eingang mit Quelle.
+    assert!(app.build_remote_status().timecode.is_none());
+    app.receive_timecode(tc(2, 0, 0, 0));
+    let tc_in = app.build_remote_status().timecode.expect("Eingang");
+    assert!(tc_in.running);
+    assert_eq!(tc_in.source, "OSC");
+    assert_eq!(tc_in.display, "02:00:00:00");
+
+    // JSON wie es Companion bekommt.
+    let json = serde_json::to_value(app.build_remote_status()).unwrap();
+    assert!(json["timecode_out"]["frames"].is_u64());
+    assert_eq!(json["timecode"]["fps_label"], "25 fps");
+}
+
+#[test]
+fn timecode_remote_commands_parse_from_json() {
+    use kuhplay::remote::RemoteCommand;
+    let cmd: RemoteCommand =
+        serde_json::from_str(r#"{"action":"timecode_set","value":"00:59:50:00"}"#).unwrap();
+    assert!(matches!(cmd, RemoteCommand::TimecodeSet { value } if value == "00:59:50:00"));
+    for action in ["timecode_start", "timecode_stop", "timecode_reset"] {
+        let json = format!(r#"{{"action":"{action}"}}"#);
+        assert!(
+            serde_json::from_str::<RemoteCommand>(&json).is_ok(),
+            "{action}"
+        );
+    }
+}

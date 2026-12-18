@@ -588,6 +588,7 @@ mod tests {
             output_mode: String::new(),
             test_grid: false,
             timecode: None,
+            timecode_out: None,
         };
         update_status(&state, status).await;
         broadcast_event(&state, RemoteEvent::Pong);

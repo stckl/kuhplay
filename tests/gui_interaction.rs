@@ -2700,7 +2700,8 @@ fn cmd_f_toggles_find_bar_and_cmd_g_advances_to_next_match() {
     );
 }
 
-/// ⌫ löscht den selektierten Cue – nur im Edit-Mode (docs/TODO-offen.md Phase 5).
+/// Löschen wie QLab: nur ⌘⌫ und nur im Edit-Mode – ⌫ allein löscht nie
+/// (ein versehentlicher Tastendruck in der Show kostet keinen Cue).
 #[test]
 fn delete_key_removes_selected_cue_only_in_edit_mode() {
     let (mut app, _cmd_rx, _evt) = hotkey_app();
@@ -2708,16 +2709,33 @@ fn delete_key_removes_selected_cue_only_in_edit_mode() {
     let before = app.carts().active().len();
 
     app.carts_mut().select(Some(0));
+    for (i, key) in [egui::Key::Backspace, egui::Key::Delete]
+        .into_iter()
+        .enumerate()
+    {
+        run_hotkeys(
+            &mut app,
+            &ctx,
+            vec![key_event(key, false)],
+            1.0 + i as f64 * 0.1,
+        );
+    }
+    assert_eq!(
+        app.carts().active().len(),
+        before,
+        "⌫/Entf allein löschen nicht"
+    );
+
     run_hotkeys(
         &mut app,
         &ctx,
-        vec![key_event(egui::Key::Backspace, false)],
-        1.0,
+        vec![key_event(egui::Key::Backspace, true)],
+        1.3,
     );
     assert_eq!(
         app.carts().active().len(),
         before - 1,
-        "⌫ löscht den selektierten Cue (Edit-Mode)"
+        "⌘⌫ löscht (Edit-Mode)"
     );
 
     app.set_show_mode(true);
@@ -2725,24 +2743,13 @@ fn delete_key_removes_selected_cue_only_in_edit_mode() {
     run_hotkeys(
         &mut app,
         &ctx,
-        vec![key_event(egui::Key::Backspace, false)],
-        1.1,
-    );
-    assert_eq!(
-        app.carts().active().len(),
-        before - 1,
-        "im Show-Mode löscht ⌫ nicht (nur Edit-Mode)"
-    );
-    run_hotkeys(
-        &mut app,
-        &ctx,
         vec![key_event(egui::Key::Backspace, true)],
-        1.2,
+        1.4,
     );
     assert_eq!(
         app.carts().active().len(),
         before - 1,
-        "⌘⌫ löscht im Show-Mode ebenfalls nicht"
+        "⌘⌫ löscht im Show-Mode nicht"
     );
     app.set_show_mode(false);
 }

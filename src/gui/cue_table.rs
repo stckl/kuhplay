@@ -251,8 +251,9 @@ fn drop_place(rect: egui::Rect, y: f32, group: bool, expanded: bool) -> DropPlac
 }
 
 /// Inline-Edit-Feld einer Zelle (Doppelklick, docs/TODO-offen.md Phase 3).
+/// Inline bearbeitbares Feld einer Cue-Zeile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum EditField {
+pub enum EditField {
     Number,
     Name,
     PreWait,
@@ -308,6 +309,17 @@ impl DragPayload {
 /// Esc-Hotkey-Gate (Esc bricht den Edit ab statt Panic auszulösen).
 pub fn cell_edit_active_id() -> egui::Id {
     egui::Id::new("kuhplay/cue_cell_edit_active")
+}
+
+/// Bekannte egui-ID: angeforderter Zellen-Editor (Tastatur N/Q/E/D/W).
+fn cell_edit_request_id() -> egui::Id {
+    egui::Id::new("kuhplay/cue_cell_edit_request")
+}
+
+/// Startet beim nächsten Zeichnen den Zellen-Editor für `field` des Cues
+/// (wie ein Doppelklick auf die Zelle).
+pub fn request_cell_edit(ctx: &egui::Context, cue_id: Uuid, field: EditField) {
+    ctx.data_mut(|d| d.insert_temp(cell_edit_request_id(), (cue_id, field)));
 }
 
 /// Bekannte egui-ID: Zeile (Cue-ID) und Position unter dem Zeiger, während
@@ -390,6 +402,25 @@ pub fn draw(
     let base_id = ui.id();
     let edit_widget_id =
         move |cue_id: Uuid, field: EditField| base_id.with(("cell_edit", cue_id, field));
+    // Per Tastatur angefordert (N/Q/E/D/W): nur im Edit-Modus.
+    let requested = ctx.data_mut(|d| {
+        let value = d.get_temp::<(Uuid, EditField)>(cell_edit_request_id());
+        d.remove::<(Uuid, EditField)>(cell_edit_request_id());
+        value
+    });
+    if let Some((cue_id, field)) = requested {
+        if editable {
+            if let Some(cue) = cue_list.find_cue(cue_id) {
+                start_edit = Some(CellEdit {
+                    cue_id,
+                    field,
+                    text: initial_edit_text(field, cue),
+                    widget_id: edit_widget_id(cue_id, field),
+                    focus_requested: true,
+                });
+            }
+        }
+    }
 
     // Auto-Scroll: Bei Playhead-Wechsel die Standby-Zeile sichtbar machen
     // (docs/TODO-offen.md Phase 3; `scroll_to_row` ist eine TableBuilder-Option und
@@ -1762,6 +1793,31 @@ pub fn find_next_hit(list: &mut CueList, find: &mut FindState) {
     list.set_cursor(hit.list_index);
     list.select_id(Some(hit.id));
     find.current += 1;
+}
+
+/// Vorheriger Find-Treffer (⇧⌘G): der vor dem zuletzt gezeigten.
+pub fn find_previous_hit(list: &mut CueList, find: &mut FindState) {
+    if find.query != find.query_prev {
+        find.current = 0;
+        find.query_prev = find.query.clone();
+    }
+    let hits = find_hits(list, &find.query);
+    if hits.is_empty() {
+        find.current = 0;
+        return;
+    }
+    let n = hits.len();
+    // `current` zeigt hinter den zuletzt gezeigten Treffer.
+    let shown = (find.current + n - 1) % n;
+    let idx = if find.current == 0 {
+        n - 1
+    } else {
+        (shown + n - 1) % n
+    };
+    let hit = hits[idx];
+    list.set_cursor(hit.list_index);
+    list.select_id(Some(hit.id));
+    find.current = idx + 1;
 }
 
 /// Zeichnet die Find-Leiste über der Cue-Liste (docs/TODO-offen.md Phase 5).

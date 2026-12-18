@@ -13,6 +13,13 @@
 //! * ⌘0 Group, ⌘1 Audio, ⌘3 Video, ⌘5 Text, ⌘6 Light, ⌘7 Fade, ⌘8 Network, ⌘9 MIDI
 //! * ⌘I/⌘K/⌘L = Inspector/Toolbox/Lists & Carts, ⌘F = Find, ⌘G = Find Next
 //! * ⌘N/⌘O/⌘S/⇧⌘S/⌘, /⌘Q = Datei-Menü
+//! * wie QLab: S = Panic Selected (2× hart), P = Pause/Resume Selected,
+//!   L = Load, V = Preview, ⌥Space/⌥V = Audition, ⇧⌘A = Always Audition,
+//!   N/Q/O/T/E/D/W = Nummer/Name/Notizen/Target/Pre-Wait/Dauer/Post-Wait
+//!   bearbeiten, C = Continue-Modus, F = Flag, ⌘A, ⇧⌘G, ⌘R = Umnummerieren,
+//!   ⌘J/⇧⌘J = Cue auswählen/Playhead setzen, ⌘T = Load to Time, `=`/`-` =
+//!   Sequenz vor/zurück, `>`/`<` = Gruppen auf/zu, ⌘B = Warnungen,
+//!   ⇧⌘[/⇧⌘] = Edit/Show-Modus, Löschen nur mit ⌘⌫ (wie QLab)
 //!
 //! ⌘ wird auf Linux/Windows zu Ctrl: egui bildet `Modifiers::command`
 //! plattformadaptiv ab, siehe `matches`.
@@ -83,6 +90,77 @@ pub enum ShortcutAction {
     /// Selektion zu Group-Cue gruppieren (kein Standard-Kürzel,
     /// ⌘G ist Find Next – daher Menü-only, `key: None`).
     GroupCues,
+    /// Ausgewählte Cues ausblenden und stoppen (S, zweimal = harter Stopp).
+    PanicSelected,
+    /// Ausgewählte Cues pausieren bzw. fortsetzen (P).
+    PauseResumeSelected,
+    /// Zuletzt ausgewählten Cue laden, Playhead dorthin (L).
+    LoadSelected,
+    /// Ausgewählte Cues einzeln abspielen, ohne Playhead und Ketten (V).
+    PreviewSelected,
+    /// GO im Audition-Modus (⌥Space).
+    AuditionGo,
+    /// Vorschau im Audition-Modus (⌥V).
+    AuditionPreview,
+    /// Always Audition an/aus (⇧⌘A).
+    ToggleAudition,
+    /// Edit-Modus (⇧⌘[).
+    EditMode,
+    /// Show-Modus (⇧⌘]).
+    ShowMode,
+    /// Cue-Nummer bearbeiten (N).
+    EditNumber,
+    /// Cue-Name bearbeiten (Q).
+    EditName,
+    /// Notizen bearbeiten (O).
+    EditNotes,
+    /// Target bearbeiten (T).
+    EditTarget,
+    /// Pre-Wait bearbeiten (E).
+    EditPreWait,
+    /// Dauer bearbeiten (D).
+    EditDuration,
+    /// Post-Wait bearbeiten (W).
+    EditPostWait,
+    /// Continue-Modus durchschalten (C).
+    CycleContinue,
+    /// Alle Cues auswählen (⌘A).
+    SelectAll,
+    /// Vorheriger Find-Treffer (⇧⌘G).
+    FindPrevious,
+    /// Ausgewählte Cues umnummerieren (⌘R).
+    Renumber,
+    /// Cue per Nummer auswählen (⌘J).
+    SelectCue,
+    /// Playhead per Nummer setzen (⇧⌘J).
+    PlayheadToCue,
+    /// Ausgewählte Cues auf eine Zeit laden (⌘T).
+    LoadToTime,
+    /// Playhead zur nächsten Sequenz (`=`).
+    NextSequence,
+    /// Playhead zur vorherigen Sequenz (`-`).
+    PreviousSequence,
+    /// Alle Gruppen aufklappen (`>`).
+    ExpandGroups,
+    /// Alle Gruppen zuklappen (`<`).
+    CollapseGroups,
+    /// Warnungen / Workspace Status (⌘B).
+    Warnings,
+}
+
+impl ShortcutAction {
+    /// Wird über das eingegebene Zeichen erkannt statt über die Taste
+    /// (`=`, `-`, `>`, `<` liegen je nach Tastaturlayout auf anderen
+    /// Tasten bzw. brauchen ⇧).
+    pub fn typed_char(self) -> Option<&'static str> {
+        match self {
+            ShortcutAction::NextSequence => Some("="),
+            ShortcutAction::PreviousSequence => Some("-"),
+            ShortcutAction::ExpandGroups => Some(">"),
+            ShortcutAction::CollapseGroups => Some("<"),
+            _ => None,
+        }
+    }
 }
 
 /// Ein Tastenkürzel: Aktion + Taste + Modifikatoren + Menü-Label.
@@ -161,6 +239,62 @@ pub const ALL: &[Shortcut] = &[
         modifiers: mods(true, true, false),
         label: "Reset All",
     },
+    Shortcut {
+        group: "Playback",
+        action: ShortcutAction::PanicSelected,
+        key: Some(Key::S),
+        modifiers: mods(false, false, false),
+        label: "Panic Selected (2× = Hard Stop)",
+    },
+    Shortcut {
+        group: "Playback",
+        action: ShortcutAction::PauseResumeSelected,
+        key: Some(Key::P),
+        modifiers: mods(false, false, false),
+        label: "Pause/Resume Selected",
+    },
+    Shortcut {
+        group: "Playback",
+        action: ShortcutAction::LoadSelected,
+        key: Some(Key::L),
+        modifiers: mods(false, false, false),
+        label: "Load Selected",
+    },
+    Shortcut {
+        group: "Playback",
+        action: ShortcutAction::PreviewSelected,
+        key: Some(Key::V),
+        modifiers: mods(false, false, false),
+        label: "Preview Selected",
+    },
+    Shortcut {
+        group: "Playback",
+        action: ShortcutAction::AuditionGo,
+        key: Some(Key::Space),
+        modifiers: mods(false, true, false),
+        label: "Audition GO",
+    },
+    Shortcut {
+        group: "Playback",
+        action: ShortcutAction::AuditionPreview,
+        key: Some(Key::V),
+        modifiers: mods(false, true, false),
+        label: "Audition Preview Selected",
+    },
+    Shortcut {
+        group: "Playback",
+        action: ShortcutAction::ToggleAudition,
+        key: Some(Key::A),
+        modifiers: mods(true, false, true),
+        label: "Always Audition",
+    },
+    Shortcut {
+        group: "Playback",
+        action: ShortcutAction::LoadToTime,
+        key: Some(Key::T),
+        modifiers: mods(true, false, false),
+        label: "Load to Time…",
+    },
     // --- Navigation ---------------------------------------------------
     Shortcut {
         group: "Navigation",
@@ -218,6 +352,48 @@ pub const ALL: &[Shortcut] = &[
         modifiers: mods(true, true, false),
         label: "Move Cue Down",
     },
+    Shortcut {
+        group: "Navigation",
+        action: ShortcutAction::NextSequence,
+        key: Some(Key::Equals),
+        modifiers: mods(false, false, false),
+        label: "Playhead to Next Sequence",
+    },
+    Shortcut {
+        group: "Navigation",
+        action: ShortcutAction::PreviousSequence,
+        key: Some(Key::Minus),
+        modifiers: mods(false, false, false),
+        label: "Playhead to Previous Sequence",
+    },
+    Shortcut {
+        group: "Navigation",
+        action: ShortcutAction::SelectCue,
+        key: Some(Key::J),
+        modifiers: mods(true, false, false),
+        label: "Select Cue…",
+    },
+    Shortcut {
+        group: "Navigation",
+        action: ShortcutAction::PlayheadToCue,
+        key: Some(Key::J),
+        modifiers: mods(true, false, true),
+        label: "Move Playhead to Cue…",
+    },
+    Shortcut {
+        group: "Navigation",
+        action: ShortcutAction::ExpandGroups,
+        key: Some(Key::Period),
+        modifiers: mods(false, false, true),
+        label: "Expand All Groups",
+    },
+    Shortcut {
+        group: "Navigation",
+        action: ShortcutAction::CollapseGroups,
+        key: Some(Key::Comma),
+        modifiers: mods(false, false, true),
+        label: "Collapse All Groups",
+    },
     // --- Panels (View) -------------------------------------------------
     Shortcut {
         group: "Panels",
@@ -239,6 +415,27 @@ pub const ALL: &[Shortcut] = &[
         key: Some(Key::L),
         modifiers: mods(true, false, false),
         label: "Sidebar (Lists / Carts)",
+    },
+    Shortcut {
+        group: "Panels",
+        action: ShortcutAction::EditMode,
+        key: Some(Key::OpenBracket),
+        modifiers: mods(true, false, true),
+        label: "Edit Mode",
+    },
+    Shortcut {
+        group: "Panels",
+        action: ShortcutAction::ShowMode,
+        key: Some(Key::CloseBracket),
+        modifiers: mods(true, false, true),
+        label: "Show Mode",
+    },
+    Shortcut {
+        group: "Panels",
+        action: ShortcutAction::Warnings,
+        key: Some(Key::B),
+        modifiers: mods(true, false, false),
+        label: "Warnings / Workspace Status",
     },
     // --- File ----------------------------------------------------------
     Shortcut {
@@ -307,20 +504,6 @@ pub const ALL: &[Shortcut] = &[
     },
     Shortcut {
         group: "Edit",
-        action: ShortcutAction::DeleteCue,
-        key: Some(Key::Backspace),
-        modifiers: mods(false, false, false),
-        label: "Delete Cue",
-    },
-    Shortcut {
-        group: "Edit",
-        action: ShortcutAction::DeleteCue,
-        key: Some(Key::Delete),
-        modifiers: mods(false, false, false),
-        label: "Delete Cue",
-    },
-    Shortcut {
-        group: "Edit",
         action: ShortcutAction::DuplicateCues,
         key: Some(Key::D),
         modifiers: mods(true, false, true),
@@ -346,6 +529,83 @@ pub const ALL: &[Shortcut] = &[
         key: Some(Key::G),
         modifiers: mods(true, true, false),
         label: "Group Cues",
+    },
+    Shortcut {
+        group: "Edit",
+        action: ShortcutAction::SelectAll,
+        key: Some(Key::A),
+        modifiers: mods(true, false, false),
+        label: "Select All",
+    },
+    Shortcut {
+        group: "Edit",
+        action: ShortcutAction::FindPrevious,
+        key: Some(Key::G),
+        modifiers: mods(true, false, true),
+        label: "Find Previous",
+    },
+    Shortcut {
+        group: "Edit",
+        action: ShortcutAction::Renumber,
+        key: Some(Key::R),
+        modifiers: mods(true, false, false),
+        label: "Renumber Selected Cues…",
+    },
+    Shortcut {
+        group: "Edit",
+        action: ShortcutAction::EditNumber,
+        key: Some(Key::N),
+        modifiers: mods(false, false, false),
+        label: "Edit Cue Number",
+    },
+    Shortcut {
+        group: "Edit",
+        action: ShortcutAction::EditName,
+        key: Some(Key::Q),
+        modifiers: mods(false, false, false),
+        label: "Edit Cue Name",
+    },
+    Shortcut {
+        group: "Edit",
+        action: ShortcutAction::EditNotes,
+        key: Some(Key::O),
+        modifiers: mods(false, false, false),
+        label: "Edit Cue Notes",
+    },
+    Shortcut {
+        group: "Edit",
+        action: ShortcutAction::EditTarget,
+        key: Some(Key::T),
+        modifiers: mods(false, false, false),
+        label: "Edit Cue Target",
+    },
+    Shortcut {
+        group: "Edit",
+        action: ShortcutAction::EditPreWait,
+        key: Some(Key::E),
+        modifiers: mods(false, false, false),
+        label: "Edit Pre-Wait",
+    },
+    Shortcut {
+        group: "Edit",
+        action: ShortcutAction::EditDuration,
+        key: Some(Key::D),
+        modifiers: mods(false, false, false),
+        label: "Edit Duration",
+    },
+    Shortcut {
+        group: "Edit",
+        action: ShortcutAction::EditPostWait,
+        key: Some(Key::W),
+        modifiers: mods(false, false, false),
+        label: "Edit Post-Wait",
+    },
+    Shortcut {
+        group: "Edit",
+        action: ShortcutAction::CycleContinue,
+        key: Some(Key::C),
+        modifiers: mods(false, false, false),
+        label: "Cycle Continue Mode",
     },
     // --- Cues (neue Cue-Typen; Cues-Menü: ⌘0–⌘9) ----------------
     Shortcut {
@@ -462,6 +722,9 @@ impl Shortcut {
 
     /// Anzeige des Kürzels, z. B. „Shift+⌘S“, „Space“, „Backspace“, „Up“ („–“ bei `None`).
     pub fn display(&self) -> String {
+        if let Some(text) = self.action.typed_char() {
+            return text.to_string();
+        }
         let Some(key) = self.key else {
             return "–".to_string();
         };
@@ -497,6 +760,9 @@ fn key_name(key: Key) -> String {
         Key::ArrowLeft => "Left".to_string(),
         Key::ArrowRight => "Right".to_string(),
         Key::Comma => ",".to_string(),
+        Key::Period => ".".to_string(),
+        Key::Equals => "=".to_string(),
+        Key::Minus => "-".to_string(),
         Key::OpenBracket => "[".to_string(),
         Key::CloseBracket => "]".to_string(),
         Key::Num0 => "0".to_string(),

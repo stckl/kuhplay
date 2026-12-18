@@ -43,13 +43,47 @@ function fmtTime(ms) {
 	return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
 }
 
-/** Millisekunden + fps → "HH:MM:SS:FF". */
-function fmtTc(ms, fps) {
-	const totalFrames = Math.floor((ms * fps) / 1000)
-	const f = totalFrames % fps
-	const secs = Math.floor(totalFrames / fps)
+/**
+ * Fortlaufende Frame-Nummer → "HH:MM:SS:FF" (Drop-Frame: "HH:MM:SS;FF").
+ * `nominal` = Zählbasis (24/25/30), bei Drop-Frame werden zu Beginn jeder
+ * Minute (außer jeder zehnten) die Nummern 00 und 01 übersprungen.
+ */
+function fmtFrames(frames, nominal, drop) {
+	let n = Math.max(0, Math.floor(frames))
+	if (drop) {
+		const perMinute = 60 * nominal - 2
+		const perTen = 10 * perMinute + 2
+		const tens = Math.floor(n / perTen)
+		const rest = n % perTen
+		n += 18 * tens
+		if (rest > 2) n += 2 * Math.floor((rest - 2) / perMinute)
+	}
+	const f = n % nominal
+	const secs = Math.floor(n / nominal)
 	const p = (x) => String(x).padStart(2, '0')
-	return `${p(Math.floor(secs / 3600))}:${p(Math.floor(secs / 60) % 60)}:${p(secs % 60)}:${p(f)}`
+	const sep = drop ? ';' : ':'
+	return `${p(Math.floor(secs / 3600) % 24)}:${p(Math.floor(secs / 60) % 60)}:${p(secs % 60)}${sep}${p(f)}`
+}
+
+/** Millisekunden + fps → "HH:MM:SS:FF" (ältere App-Versionen ohne Frames). */
+function fmtTc(ms, fps) {
+	return fmtFrames(Math.floor((ms * fps) / 1000), fps, false)
+}
+
+/**
+ * Timecode-Info der App, auf jetzt hochgerechnet. `sinceMs` = Zeit seit dem
+ * Status-Snapshot. Liefert { running, text, fps } oder null.
+ */
+function tcAt(info, sinceMs, runningNow) {
+	if (!info) return null
+	const nominal = info.fps || 25
+	if (info.rate) {
+		const ahead = runningNow ? ((info.age_ms || 0) + sinceMs) / 1000 : 0
+		const frames = info.frames + Math.floor(ahead * info.rate)
+		return { running: runningNow, text: fmtFrames(frames, nominal, !!info.drop), fps: info.fps_label || String(nominal) }
+	}
+	const ms = runningNow ? info.ms + (info.age_ms || 0) + sinceMs : info.ms
+	return { running: runningNow, text: fmtTc(ms, nominal), fps: String(nominal) }
 }
 const TC_TIMEOUT_MS = 1500 // ohne neuen Timecode so lange → "steht"
 const OUTPUT_MODES = { off: 'Aus', preview: 'Vorschau', displays: 'Vollbild' }
@@ -293,28 +327,47 @@ class KuhPlayInstance extends InstanceBase {
 		this.checkFeedbacks()
 	}
 
-	/** Externer Timecode, zwischen den Snapshots lokal weitergezählt. */
+	/** Eingehender Timecode, zwischen den Snapshots lokal weitergezählt. */
 	timecodeNow() {
 		const tc = this.status && this.status.timecode
 		if (!tc) return null
 		const since = Date.now() - this.statusAt
-		const running = tc.age_ms + since < TC_TIMEOUT_MS
-		const ms = running ? tc.ms + tc.age_ms + since : tc.ms
-		return { running, ms, fps: tc.fps || 25 }
+		return tcAt(tc, since, tc.age_ms + since < TC_TIMEOUT_MS)
+	}
+
+	/** Ausgehender Timecode (Generator), lokal weitergezählt, solange er läuft. */
+	timecodeOutNow() {
+		const tc = this.status && this.status.timecode_out
+		if (!tc) return null
+		return tcAt(tc, Date.now() - this.statusAt, !!tc.running)
 	}
 
 	updateTimecodeVariables() {
 		const tc = this.timecodeNow()
 		const running = !!(tc && tc.running)
+		const out = this.timecodeOutNow()
+		const outRunning = !!(out && out.running)
+		const src = this.status && this.status.timecode
+		const outInfo = this.status && this.status.timecode_out
 		this.setVariableValues({
-			timecode: tc ? fmtTc(tc.ms, tc.fps) : '--:--:--:--',
-			timecode_hms: tc ? fmtTc(tc.ms, tc.fps).slice(0, 8) : '--:--:--',
-			timecode_fps: tc ? String(tc.fps) : '',
+			timecode: tc ? tc.text : '--:--:--:--',
+			timecode_hms: tc ? tc.text.slice(0, 8) : '--:--:--',
+			timecode_fps: tc ? tc.fps : '',
 			timecode_state: tc ? (running ? 'läuft' : 'steht') : 'kein Signal',
+			timecode_source: src ? src.source || '' : '',
+			timecode_out: out ? out.text : '--:--:--:--',
+			timecode_out_hms: out ? out.text.slice(0, 8) : '--:--:--',
+			timecode_out_fps: out ? out.fps : '',
+			timecode_out_state: out ? (outRunning ? 'läuft' : 'steht') : '',
+			timecode_out_outputs: outInfo ? outInfo.source || 'aus' : '',
 		})
 		if (running !== this.tcRunning) {
 			this.tcRunning = running
 			this.checkFeedbacks('timecode_running', 'timecode_stopped')
+		}
+		if (outRunning !== this.tcOutRunning) {
+			this.tcOutRunning = outRunning
+			this.checkFeedbacks('timecode_out_running', 'timecode_out_stopped')
 		}
 	}
 
@@ -364,7 +417,7 @@ class KuhPlayInstance extends InstanceBase {
 
 	tick() {
 		if (!this.connected) return
-		if (this.status && this.status.timecode) this.updateTimecodeVariables()
+		if (this.status && (this.status.timecode || this.status.timecode_out)) this.updateTimecodeVariables()
 		if (this.running.size > 0) {
 			this.updateRunningVariables()
 			this.checkFeedbacks('remaining_below', 'cue_remaining_below')
@@ -512,6 +565,33 @@ class KuhPlayInstance extends InstanceBase {
 			panic: simple('Panic (alles stoppen)', 'panic'),
 			pause_all: simple('Pause All', 'pause_all'),
 			resume_all: simple('Resume All', 'resume_all'),
+			timecode_start: simple('Timecode-Generator: Start', 'timecode_start'),
+			timecode_stop: simple('Timecode-Generator: Stop', 'timecode_stop'),
+			timecode_reset: simple('Timecode-Generator: Reset (Startwert)', 'timecode_reset'),
+			timecode_toggle: {
+				name: 'Timecode-Generator: Start/Stop umschalten',
+				options: [],
+				callback: () => {
+					const out = this.timecodeOutNow()
+					this.sendCommand({ action: out && out.running ? 'timecode_stop' : 'timecode_start' })
+				},
+			},
+			timecode_set: {
+				name: 'Timecode-Generator: setzen',
+				options: [
+					{
+						type: 'textinput',
+						id: 'value',
+						label: 'Wert (HH:MM:SS:FF, Drop-Frame HH:MM:SS;FF)',
+						default: '01:00:00:00',
+						useVariables: true,
+					},
+				],
+				callback: async (a, context) => {
+					const value = await context.parseVariablesInString(String(a.options.value))
+					this.sendCommand({ action: 'timecode_set', value: value.trim() })
+				},
+			},
 			toggle_pause_all: {
 				name: 'Pause/Resume All umschalten',
 				options: [],
@@ -825,6 +905,28 @@ class KuhPlayInstance extends InstanceBase {
 					return !(tc && tc.running)
 				},
 			},
+			timecode_out_running: {
+				type: 'boolean',
+				name: 'Ausgehender Timecode läuft',
+				description: 'Aktiv, solange der Timecode-Generator (LTC/MTC-Ausgang) läuft.',
+				options: [],
+				defaultStyle: { bgcolor: GREEN, color: BLACK },
+				callback: () => {
+					const out = this.timecodeOutNow()
+					return !!(out && out.running)
+				},
+			},
+			timecode_out_stopped: {
+				type: 'boolean',
+				name: 'Ausgehender Timecode steht',
+				description: 'Aktiv, solange der Timecode-Generator steht.',
+				options: [],
+				defaultStyle: { bgcolor: RED, color: WHITE },
+				callback: () => {
+					const out = this.timecodeOutNow()
+					return !(out && out.running)
+				},
+			},
 			show_mode: {
 				type: 'boolean',
 				name: 'Show-Mode aktiv',
@@ -877,6 +979,12 @@ class KuhPlayInstance extends InstanceBase {
 			{ variableId: 'timecode_hms', name: 'Timecode (HH:MM:SS)' },
 			{ variableId: 'timecode_fps', name: 'Timecode Bildrate' },
 			{ variableId: 'timecode_state', name: 'Timecode-Status (läuft/steht/kein Signal)' },
+			{ variableId: 'timecode_source', name: 'Timecode-Quelle (LTC/MTC/OSC/GEN)' },
+			{ variableId: 'timecode_out', name: 'Ausgehender Timecode (HH:MM:SS:FF)' },
+			{ variableId: 'timecode_out_hms', name: 'Ausgehender Timecode (HH:MM:SS)' },
+			{ variableId: 'timecode_out_fps', name: 'Ausgehender Timecode Bildrate' },
+			{ variableId: 'timecode_out_state', name: 'Ausgehender Timecode-Status (läuft/steht)' },
+			{ variableId: 'timecode_out_outputs', name: 'Timecode-Ausgänge (LTC+MTC/LTC/MTC/aus)' },
 			{ variableId: 'next_number', name: 'Cue nach dem Standby (Nummer)' },
 			{ variableId: 'next_name', name: 'Cue nach dem Standby (Name)' },
 			{ variableId: 'running_count', name: 'Anzahl laufender Cues' },
@@ -984,13 +1092,25 @@ class KuhPlayInstance extends InstanceBase {
 				{ feedbackId: 'fullscreen', options: {}, style: { bgcolor: rgb(41, 128, 185), color: WHITE } },
 			]),
 
-			timecode_clock: button('Timecode', 'Timecode-Uhr', `${v('timecode')}`, BLACK, 'get_status', {}, [
+			timecode_clock: button('Timecode', 'Timecode-Uhr (Eingang)', `TC IN\\n${v('timecode')}`, BLACK, 'get_status', {}, [
 				{ feedbackId: 'timecode_running', options: {}, style: { bgcolor: rgb(20, 90, 50), color: WHITE } },
 			]),
-			timecode_status: button('Timecode', 'Timecode-Status', `TC\\n${v('timecode_state')}\\n${v('timecode_fps')} fps`, BLACK, 'get_status', {}, [
+			timecode_status: button('Timecode', 'Timecode-Status (Eingang)', `TC IN ${v('timecode_source')}\\n${v('timecode_state')}\\n${v('timecode_fps')}`, BLACK, 'get_status', {}, [
 				{ feedbackId: 'timecode_running', options: {}, style: { bgcolor: GREEN, color: BLACK } },
 				{ feedbackId: 'timecode_stopped', options: {}, style: { bgcolor: RED, color: WHITE } },
 			]),
+			timecode_out_clock: button('Timecode', 'Timecode-Uhr (Ausgang)', `TC OUT\\n${v('timecode_out')}`, BLACK, 'timecode_toggle', {}, [
+				{ feedbackId: 'timecode_out_running', options: {}, style: { bgcolor: rgb(20, 90, 50), color: WHITE } },
+			]),
+			timecode_out_status: button('Timecode', 'Timecode-Status (Ausgang)', `TC OUT ${v('timecode_out_outputs')}\\n${v('timecode_out_state')}\\n${v('timecode_out_fps')}`, BLACK, 'timecode_toggle', {}, [
+				{ feedbackId: 'timecode_out_running', options: {}, style: { bgcolor: GREEN, color: BLACK } },
+				{ feedbackId: 'timecode_out_stopped', options: {}, style: { bgcolor: RED, color: WHITE } },
+			]),
+			timecode_out_start: button('Timecode', 'Generator Start', 'TC\\nSTART', rgb(0, 138, 46), 'timecode_start', {}, [
+				{ feedbackId: 'timecode_out_running', options: {}, style: { bgcolor: GREEN, color: BLACK } },
+			]),
+			timecode_out_stop: button('Timecode', 'Generator Stop', 'TC\\nSTOP', rgb(51, 51, 51), 'timecode_stop'),
+			timecode_out_reset: button('Timecode', 'Generator Reset', 'TC\\nRESET', rgb(51, 51, 51), 'timecode_reset'),
 
 			show_mode_toggle: button('Show-Mode', 'Show-Mode umschalten', 'SHOW\\nMODE', rgb(51, 51, 51), 'toggle_show_mode', {}, [
 				{ feedbackId: 'show_mode', options: {}, style: { bgcolor: rgb(125, 60, 152), color: WHITE } },

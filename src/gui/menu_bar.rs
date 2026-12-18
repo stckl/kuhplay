@@ -22,6 +22,17 @@ fn sc(label: &str, action: ShortcutAction) -> String {
     shortcuts::menu_label(label, action)
 }
 
+/// Menüeinträge für QLab-Tastaturaktionen (Ausführung wie per Tastatur).
+fn action_items(ui: &mut egui::Ui, app: &mut ShowApp, items: &[(&str, ShortcutAction)]) {
+    for (label, action) in items {
+        if ui.button(sc(label, *action)).clicked() {
+            let ctx = ui.ctx().clone();
+            app.run_qlab_action(*action, &ctx);
+            ui.close_menu();
+        }
+    }
+}
+
 /// Zeichnet die Menüleiste (oberster Panel-Bereich).
 pub fn draw(ui: &mut egui::Ui, app: &mut ShowApp) {
     egui::menu::bar(ui, |ui| {
@@ -202,6 +213,16 @@ pub fn draw(ui: &mut egui::Ui, app: &mut ShowApp) {
                 app.find_next();
                 ui.close_menu();
             }
+            action_items(
+                ui,
+                app,
+                &[
+                    ("Find Previous", ShortcutAction::FindPrevious),
+                    ("Select All", ShortcutAction::SelectAll),
+                    ("Renumber Selected Cues…", ShortcutAction::Renumber),
+                    ("Cycle Continue Mode", ShortcutAction::CycleContinue),
+                ],
+            );
         });
         ui.menu_button("View", |ui| {
             // Panel-Sichtbarkeit (Checkboxes, Zustand bleibt über
@@ -220,9 +241,43 @@ pub fn draw(ui: &mut egui::Ui, app: &mut ShowApp) {
                 &mut app.ui.inspector_visible,
                 sc("Inspector", ShortcutAction::ToggleInspector),
             );
+            ui.separator();
+            action_items(
+                ui,
+                app,
+                &[
+                    ("Select Cue…", ShortcutAction::SelectCue),
+                    ("Move Playhead to Cue…", ShortcutAction::PlayheadToCue),
+                    ("Playhead to Next Sequence", ShortcutAction::NextSequence),
+                    (
+                        "Playhead to Previous Sequence",
+                        ShortcutAction::PreviousSequence,
+                    ),
+                    ("Expand All Groups", ShortcutAction::ExpandGroups),
+                    ("Collapse All Groups", ShortcutAction::CollapseGroups),
+                    ("Warnings / Workspace Status", ShortcutAction::Warnings),
+                    ("Edit Mode", ShortcutAction::EditMode),
+                    ("Show Mode", ShortcutAction::ShowMode),
+                ],
+            );
         });
         ui.menu_button("Cues", |ui| {
             let editable = !app.show_mode;
+            action_items(
+                ui,
+                app,
+                &[
+                    ("Panic Selected", ShortcutAction::PanicSelected),
+                    ("Pause/Resume Selected", ShortcutAction::PauseResumeSelected),
+                    ("Load Selected", ShortcutAction::LoadSelected),
+                    ("Preview Selected", ShortcutAction::PreviewSelected),
+                    ("Audition GO", ShortcutAction::AuditionGo),
+                    ("Audition Preview Selected", ShortcutAction::AuditionPreview),
+                    ("Always Audition", ShortcutAction::ToggleAudition),
+                    ("Load to Time…", ShortcutAction::LoadToTime),
+                ],
+            );
+            ui.separator();
             // Playback-Aktionen (sonst nur Masthead/Sidebar-Buttons).
             if ui
                 .add_enabled(true, egui::Button::new(sc("GO", ShortcutAction::Go)))

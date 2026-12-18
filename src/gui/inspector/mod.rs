@@ -119,6 +119,8 @@ pub fn draw(ui: &mut egui::Ui, app: &mut ShowApp) {
             InspectorTab::ScriptTab => script::draw_script(ui, app),
             InspectorTab::Group => group::draw_group(ui, app),
         });
+    // Fokuswunsch (O/T) ohne passendes Feld nicht in einen späteren Cue tragen.
+    app.inspector_focus = None;
 }
 
 /// Kopfzeile: Typ-Icon + Cue-Nummer + Name (bei Mehrfachauswahl
@@ -304,7 +306,7 @@ pub fn time_field(ui: &mut egui::Ui, value: &mut Duration) -> egui::Response {
 
 /// Nativer Datei-Dialog (rfd) für Medien-Dateien (Audio/Video).
 /// Rückgabe: Pfad als String; `None` bei Abbruch.
-pub(super) fn pick_media_file() -> Option<String> {
+pub(crate) fn pick_media_file() -> Option<String> {
     rfd::FileDialog::new()
         .add_filter(
             "Media",
