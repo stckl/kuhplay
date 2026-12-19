@@ -5,6 +5,7 @@
 //! Unsigierte Updates (keine gültige Ed25519-Signatur gegen den gepinnten
 //! Schlüssel) werden nie installiert.
 
+use crate::sync::LockExt;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
@@ -38,11 +39,11 @@ fn last_info() -> &'static Mutex<Option<serde_json::Value>> {
 }
 
 pub fn set_last_update_info(info: serde_json::Value) {
-    *last_info().lock().unwrap() = Some(info);
+    *last_info().lock_safe() = Some(info);
 }
 
 pub fn last_update_info() -> Option<serde_json::Value> {
-    last_info().lock().unwrap().clone()
+    last_info().lock_safe().clone()
 }
 
 impl ShowApp {

@@ -479,13 +479,15 @@ async fn handle_socket(mut socket: WebSocket, state: WebRemoteState, token: Opti
 
     // Initial: aktuellen Status senden (falls vorhanden).
     if let Some(status) = state.status.lock().await.clone() {
-        let msg = serde_json::to_string(&RemoteEvent::Status(Box::new(status))).unwrap();
-        let _ = socket.send(Message::Text(msg.into())).await;
+        if let Ok(msg) = serde_json::to_string(&RemoteEvent::Status(Box::new(status))) {
+            let _ = socket.send(Message::Text(msg.into())).await;
+        }
     }
 
     if let Some(workspace) = state.workspace.lock().await.clone() {
-        let msg = serde_json::to_string(&RemoteEvent::Workspace(workspace)).unwrap();
-        let _ = socket.send(Message::Text(msg.into())).await;
+        if let Ok(msg) = serde_json::to_string(&RemoteEvent::Workspace(workspace)) {
+            let _ = socket.send(Message::Text(msg.into())).await;
+        }
     }
 
     // Eine Schleife per select!: Events an den Client senden + Commands

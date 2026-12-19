@@ -237,7 +237,7 @@ pub fn artnet_packet(universe: u16, state: &[u8; DMX_CHANNELS], sequence: u8) ->
 ///
 /// Wie bisher, aber: Sequenz läuft (Engine vergibt pro Universe), CID ist fest
 /// (nicht Null) und der Source-Name ist gesetzt.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // Paketfelder nach E1.31 – alle fachlich nötig
 pub fn sacn_packet(
     universe: u16,
     state: &[u8; DMX_CHANNELS],

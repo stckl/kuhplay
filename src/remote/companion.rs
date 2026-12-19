@@ -121,8 +121,9 @@ async fn handle_client(stream: TcpStream, state: CompanionState) {
 
     // Initial: aktuellen Status senden.
     if let Some(status) = state.status.lock().await.as_ref() {
-        let msg = serde_json::to_string(&RemoteEvent::Status(Box::new(status.clone()))).unwrap();
-        let _ = writer.write_all(format!("{msg}\n").as_bytes()).await;
+        if let Ok(msg) = serde_json::to_string(&RemoteEvent::Status(Box::new(status.clone()))) {
+            let _ = writer.write_all(format!("{msg}\n").as_bytes()).await;
+        }
     }
 
     // Task: Events an Client senden.

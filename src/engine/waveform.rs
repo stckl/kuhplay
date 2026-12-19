@@ -7,6 +7,7 @@
 //! Die GUI hält die Peaks in einem [`WaveformCache`] (Pfad → Peaks), damit
 //! eine Datei nur einmal dekodiert wird.
 
+use crate::sync::LockExt;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -274,32 +275,29 @@ impl WaveformCache {
     /// typischer Vorschau-Dateien ist schnell genug für den UI-Thread).
     /// `None` = Datei nicht dekodierbar (Fehler wird gecacht).
     pub fn get_or_compute(&self, path: &Path, buckets: usize) -> Option<Arc<Waveform>> {
-        if let Some(w) = self.inner.lock().unwrap().get(path) {
+        if let Some(w) = self.inner.lock_safe().get(path) {
             return w.clone();
         }
         let w = compute_waveform(path, buckets).ok().map(Arc::new);
-        self.inner
-            .lock()
-            .unwrap()
-            .insert(path.to_path_buf(), w.clone());
+        self.inner.lock_safe().insert(path.to_path_buf(), w.clone());
         w
     }
 
     /// Für die Oberfläche: rechnet im Hintergrund, damit ein langes Video das
     /// Fenster nicht blockiert (auch nicht während einer Show).
     pub fn request(&self, path: &Path, buckets: usize) -> WaveformState {
-        if let Some(cached) = self.inner.lock().unwrap().get(path) {
+        if let Some(cached) = self.inner.lock_safe().get(path) {
             return cached
                 .clone()
                 .map_or(WaveformState::Failed, WaveformState::Ready);
         }
-        if self.pending.lock().unwrap().insert(path.to_path_buf()) {
+        if self.pending.lock_safe().insert(path.to_path_buf()) {
             let cache = self.clone();
             let path = path.to_path_buf();
             std::thread::spawn(move || {
                 let waveform = compute_waveform(&path, buckets).ok().map(Arc::new);
-                cache.inner.lock().unwrap().insert(path.clone(), waveform);
-                cache.pending.lock().unwrap().remove(&path);
+                cache.inner.lock_safe().insert(path.clone(), waveform);
+                cache.pending.lock_safe().remove(&path);
             });
         }
         WaveformState::Pending
@@ -307,7 +305,7 @@ impl WaveformCache {
 
     /// Anzahl gecachter Einträge (für Tests).
     pub fn len(&self) -> usize {
-        self.inner.lock().unwrap().len()
+        self.inner.lock_safe().len()
     }
 
     /// `true`, wenn der Cache leer ist.
@@ -317,7 +315,7 @@ impl WaveformCache {
 
     /// Cache leeren.
     pub fn clear(&self) {
-        self.inner.lock().unwrap().clear();
+        self.inner.lock_safe().clear();
     }
 }
 

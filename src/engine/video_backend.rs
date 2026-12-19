@@ -19,6 +19,7 @@
 //! * Mehrere parallele Streams pro Cue (Slices/Play-Counts).
 //! * NDI-Aufnahme als Quelle (statt Datei).
 
+use crate::sync::LockExt;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
@@ -192,7 +193,7 @@ impl VideoBackend {
         if let Some((player, pre_path, pre_seek)) = self.preloaded.remove(&cue_id) {
             if pre_path == path && pre_seek == seek && !self.players.contains_key(&cue_id) {
                 {
-                    let mut s = player.state.lock().unwrap();
+                    let mut s = player.state.lock_safe();
                     s.started_at = Instant::now();
                     s.paused_accum = Duration::ZERO;
                     s.paused_since = None;
@@ -295,7 +296,7 @@ impl VideoBackend {
         let Some(player) = self.players.get(&cue_id) else {
             return false;
         };
-        let mut state = player.state.lock().unwrap();
+        let mut state = player.state.lock_safe();
         if state.paused || state.eof {
             return false;
         }
@@ -312,12 +313,8 @@ impl VideoBackend {
     /// vorgeladen.
     pub fn preload_ready(&self, cue_id: Uuid) -> Option<bool> {
         let (player, _, _) = self.preloaded.get(&cue_id)?;
-        let state = player.state.lock().unwrap();
-        Some(
-            state.frames_shown > 0
-                || state.eof
-                || self.frames.lock().unwrap().contains_key(&cue_id),
-        )
+        let state = player.state.lock_safe();
+        Some(state.frames_shown > 0 || state.eof || self.frames.lock_safe().contains_key(&cue_id))
     }
 
     /// Gibt einen vorgeladenen Player frei (ffmpeg beendet, Bild weg).
@@ -328,7 +325,7 @@ impl VideoBackend {
             return false;
         };
         Self::end_player(player);
-        self.frames.lock().unwrap().remove(&cue_id);
+        self.frames.lock_safe().remove(&cue_id);
         true
     }
 
@@ -387,7 +384,7 @@ impl VideoBackend {
     }
 
     fn first_frame_pending(player: &VideoPlayer) -> bool {
-        let state = player.state.lock().unwrap();
+        let state = player.state.lock_safe();
         state.frames_shown == 0 && !state.eof && player.started.elapsed() < SEEK_FIRST_FRAME_TIMEOUT
     }
 
@@ -398,7 +395,7 @@ impl VideoBackend {
         };
         let info = old.info;
         let mut new_state = PlayerState::new();
-        if old.state.lock().unwrap().paused {
+        if old.state.lock_safe().paused {
             new_state.paused = true;
             new_state.paused_since = Some(Instant::now());
         }
@@ -429,7 +426,7 @@ impl VideoBackend {
 
     fn end_player(player: VideoPlayer) {
         let _ = player.control.send(VideoControl::Stop);
-        if let Some(mut child) = player.child.lock().unwrap().take() {
+        if let Some(mut child) = player.child.lock_safe().take() {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -438,7 +435,7 @@ impl VideoBackend {
     /// Startet (bzw. restartet) den ffmpeg-Prozess + Reader-Thread.
     // Viele Argumente: alles Pipe-/Thread-Plumbing, eine Params-Struct lohnt
     // für diese interne Hilfsfunktion nicht.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // ffmpeg-Aufruf: Pfad, Seek, Größe, Rate, Loop – fachlich nötig
     fn spawn_ffmpeg(
         &self,
         cue_id: Uuid,
@@ -460,12 +457,12 @@ impl VideoBackend {
         let stdout = match cmd.spawn() {
             Ok(mut child) => {
                 let stdout = child.stdout.take();
-                *child_slot.lock().unwrap() = Some(child);
+                *child_slot.lock_safe() = Some(child);
                 stdout
             }
             Err(err) => {
                 tracing::warn!(path, %err, "ffmpeg spawn failed");
-                state.lock().unwrap().eof = true;
+                state.lock_safe().eof = true;
                 return;
             }
         };
@@ -484,7 +481,7 @@ impl VideoBackend {
 
     pub fn pause(&mut self, cue_id: Uuid) {
         if let Some(p) = self.players.get(&cue_id) {
-            let mut s = p.state.lock().unwrap();
+            let mut s = p.state.lock_safe();
             if !s.paused {
                 s.paused = true;
                 s.paused_since = Some(Instant::now());
@@ -494,7 +491,7 @@ impl VideoBackend {
 
     pub fn resume(&mut self, cue_id: Uuid) {
         if let Some(p) = self.players.get(&cue_id) {
-            let mut s = p.state.lock().unwrap();
+            let mut s = p.state.lock_safe();
             if s.paused {
                 if let Some(since) = s.paused_since.take() {
                     s.paused_accum += since.elapsed();
@@ -511,7 +508,7 @@ impl VideoBackend {
         }
         self.pending_seeks.remove(&cue_id);
         self.fps.remove(&cue_id);
-        self.frames.lock().unwrap().remove(&cue_id);
+        self.frames.lock_safe().remove(&cue_id);
     }
 
     /// Springt an `position`: umgesetzt als `stop()` + `play()` (ffmpeg-Neustart
@@ -519,13 +516,7 @@ impl VideoBackend {
     /// Medien-Position (aus den angezeigten Frames).
     pub fn position(&self, cue_id: Uuid) -> Option<Duration> {
         let fps = *self.fps.get(&cue_id)?;
-        let frames = self
-            .players
-            .get(&cue_id)?
-            .state
-            .lock()
-            .unwrap()
-            .frames_shown;
+        let frames = self.players.get(&cue_id)?.state.lock_safe().frames_shown;
         Some(Duration::from_secs_f64(frames as f64 / fps))
     }
 
@@ -533,7 +524,7 @@ impl VideoBackend {
     pub fn is_eof(&self, cue_id: Uuid) -> bool {
         self.players
             .get(&cue_id)
-            .map(|p| p.state.lock().unwrap().eof)
+            .map(|p| p.state.lock_safe().eof)
             .unwrap_or(false)
     }
 
@@ -541,7 +532,7 @@ impl VideoBackend {
     pub fn is_paused(&self, cue_id: Uuid) -> bool {
         self.players
             .get(&cue_id)
-            .map(|p| p.state.lock().unwrap().paused)
+            .map(|p| p.state.lock_safe().paused)
             .unwrap_or(false)
     }
 
@@ -553,7 +544,7 @@ impl VideoBackend {
 
 /// Liest RGBA-Frames aus der ffmpeg-Pipe und pacet sie frame-genau.
 // Viele Argumente: alles Thread-/Pipe-Plumbing (siehe `spawn_ffmpeg`).
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // Thread-Einstieg: alle geteilten Zustände fachlich nötig
 fn reader_loop(
     cue_id: Uuid,
     stdout: Option<std::process::ChildStdout>,
@@ -568,7 +559,7 @@ fn reader_loop(
     let mut stdout = match stdout {
         Some(stdout) => stdout,
         None => {
-            state.lock().unwrap().eof = true;
+            state.lock_safe().eof = true;
             return;
         }
     };
@@ -582,25 +573,25 @@ fn reader_loop(
             match cmd {
                 VideoControl::Stop => {
                     kill_child(&child_slot);
-                    state.lock().unwrap().eof = true;
+                    state.lock_safe().eof = true;
                     return;
                 }
                 // Seek wird von der Engine als stop()+play() umgesetzt
                 // (ffmpeg-Neustart mit -ss); der Reader räumt hier nur auf.
                 VideoControl::Seek(_) => {
                     kill_child(&child_slot);
-                    state.lock().unwrap().eof = true;
+                    state.lock_safe().eof = true;
                     return;
                 }
                 VideoControl::Pause => {
-                    let mut s = state.lock().unwrap();
+                    let mut s = state.lock_safe();
                     if !s.paused {
                         s.paused = true;
                         s.paused_since = Some(Instant::now());
                     }
                 }
                 VideoControl::Resume => {
-                    let mut s = state.lock().unwrap();
+                    let mut s = state.lock_safe();
                     if s.paused {
                         if let Some(since) = s.paused_since.take() {
                             s.paused_accum += since.elapsed();
@@ -619,15 +610,15 @@ fn reader_loop(
 
         // Frame-genaues Pacing: virtuelle Uhr.
         {
-            let s = state.lock().unwrap();
+            let s = state.lock_safe();
             if s.paused {
                 let first = s.frames_shown == 0;
                 drop(s);
                 // Sprung im Pausenzustand: Das erste Bild zeigt die neue Stelle.
                 if first {
                     let frame = VideoFrame::new(w, h, buf.clone());
-                    frames.lock().unwrap().insert(cue_id, Arc::new(frame));
-                    state.lock().unwrap().frames_shown = 1;
+                    frames.lock_safe().insert(cue_id, Arc::new(frame));
+                    state.lock_safe().frames_shown = 1;
                 }
                 // Pausiert: Frame verwerfen? Nein – wir halten das Frame und
                 // warten, bis die Pause endet (Frame bleibt stehen).
@@ -636,18 +627,18 @@ fn reader_loop(
                         match cmd {
                             VideoControl::Stop => {
                                 kill_child(&child_slot);
-                                state.lock().unwrap().eof = true;
+                                state.lock_safe().eof = true;
                                 return;
                             }
                             VideoControl::Seek(_) => {
                                 kill_child(&child_slot);
-                                state.lock().unwrap().eof = true;
+                                state.lock_safe().eof = true;
                                 return;
                             }
                             // (Seek → Engine: stop()+play())
                             VideoControl::Pause => {}
                             VideoControl::Resume => {
-                                let mut s = state.lock().unwrap();
+                                let mut s = state.lock_safe();
                                 if s.paused {
                                     if let Some(since) = s.paused_since.take() {
                                         s.paused_accum += since.elapsed();
@@ -658,7 +649,7 @@ fn reader_loop(
                             }
                         }
                     }
-                    if !state.lock().unwrap().paused {
+                    if !state.lock_safe().paused {
                         break;
                     }
                     std::thread::sleep(Duration::from_millis(2));
@@ -675,14 +666,14 @@ fn reader_loop(
 
         // Frame in den Store (einzige Allocation: RGBA→Vec).
         let frame = VideoFrame::new(w, h, buf.clone());
-        frames.lock().unwrap().insert(cue_id, Arc::new(frame));
-        let mut s = state.lock().unwrap();
+        frames.lock_safe().insert(cue_id, Arc::new(frame));
+        let mut s = state.lock_safe();
         s.frames_shown += 1;
     }
 
     // EOF erreicht.
     kill_child(&child_slot);
-    state.lock().unwrap().eof = true;
+    state.lock_safe().eof = true;
 }
 
 /// Argumente für den ffmpeg-Dekodierprozess (rawvideo/rgba auf stdout).
@@ -754,7 +745,7 @@ pub fn hwaccel_enabled() -> bool {
 
 /// Tötet den Kind-Prozess (falls noch laufend).
 fn kill_child(child_slot: &Arc<Mutex<Option<Child>>>) {
-    if let Some(mut child) = child_slot.lock().unwrap().take() {
+    if let Some(mut child) = child_slot.lock_safe().take() {
         let _ = child.kill();
         let _ = child.wait();
     }
@@ -782,7 +773,7 @@ pub fn probe(path: &str) -> Result<VideoInfo, String> {
     let stamp = std::fs::metadata(path)
         .map(|m| (m.modified().ok(), m.len()))
         .unwrap_or((None, 0));
-    if let Some((at, result)) = probe_cache().lock().unwrap().get(path) {
+    if let Some((at, result)) = probe_cache().lock_safe().get(path) {
         if *at == stamp {
             return result.clone();
         }
@@ -791,8 +782,7 @@ pub fn probe(path: &str) -> Result<VideoInfo, String> {
     // Fehlender ffprobe ist kein Dateizustand – nicht merken.
     if !matches!(&result, Err(e) if e.starts_with("ffprobe nicht gefunden")) {
         probe_cache()
-            .lock()
-            .unwrap()
+            .lock_safe()
             .insert(path.to_string(), (stamp, result.clone()));
     }
     result
@@ -911,7 +901,7 @@ mod seek_tests {
         let mut video = VideoBackend::new(frames.clone());
         let id = Uuid::new_v4();
         video.play(id, &path, Duration::ZERO).unwrap();
-        assert!(wait_until(|| frames.lock().unwrap().contains_key(&id)));
+        assert!(wait_until(|| frames.lock_safe().contains_key(&id)));
 
         // Ziehen: alle 20 ms ein Sprung. Das Bild darf nie verschwinden.
         let mut pictures = std::collections::HashSet::new();
@@ -920,7 +910,7 @@ mod seek_tests {
                 .seek(id, &path, Duration::from_millis(1000 + i * 300))
                 .unwrap();
             video.tick_seeks();
-            let frame = frames.lock().unwrap().get(&id).cloned();
+            let frame = frames.lock_safe().get(&id).cloned();
             let frame = frame.expect("beim Spulen muss ein Bild bleiben");
             pictures.insert(frame.rgba.clone());
             std::thread::sleep(Duration::from_millis(20));
@@ -937,7 +927,7 @@ mod seek_tests {
             video.pending_seeks.is_empty()
         }));
         video.stop(id);
-        assert!(!frames.lock().unwrap().contains_key(&id));
+        assert!(!frames.lock_safe().contains_key(&id));
     }
 
     #[test]
@@ -950,22 +940,37 @@ mod seek_tests {
         let mut video = VideoBackend::new(frames.clone());
         let id = Uuid::new_v4();
         video.play(id, &path, Duration::ZERO).unwrap();
-        assert!(wait_until(|| frames.lock().unwrap().contains_key(&id)));
+        assert!(wait_until(|| frames.lock_safe().contains_key(&id)));
         video.pause(id);
         std::thread::sleep(Duration::from_millis(100));
-        let before = frames.lock().unwrap().get(&id).cloned().unwrap();
+        let before = frames.lock_safe().get(&id).cloned().unwrap();
 
         video.seek(id, &path, Duration::from_secs(10)).unwrap();
         assert!(video.is_paused(id));
         assert!(wait_until(|| {
             video.tick_seeks();
-            let now = frames.lock().unwrap().get(&id).cloned().unwrap();
+            let now = frames.lock_safe().get(&id).cloned().unwrap();
             now.rgba != before.rgba
         }));
-        let shown = frames.lock().unwrap().get(&id).cloned().unwrap();
-        std::thread::sleep(Duration::from_millis(200));
-        let later = frames.lock().unwrap().get(&id).cloned().unwrap();
-        assert_eq!(shown.rgba, later.rgba, "Pause muss stehen bleiben");
+        // Nach dem Sprung darf noch ein Zwischenbild kommen (Keyframe vor
+        // dem Ziel; auf langsamen CI-Runnern sichtbar). Danach muss das Bild
+        // stehen: liefe das Video weiter, würde es nie ruhig.
+        let current = || frames.lock_safe().get(&id).unwrap().rgba.clone();
+        let mut last = current();
+        assert!(
+            wait_until(|| {
+                video.tick_seeks();
+                std::thread::sleep(Duration::from_millis(150));
+                let now = current();
+                let still = now == last;
+                last = now;
+                still
+            }),
+            "Bild kommt nach dem Sprung nicht zur Ruhe"
+        );
+        let shown = current();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(shown, current(), "Pause muss stehen bleiben");
         video.stop(id);
     }
 }

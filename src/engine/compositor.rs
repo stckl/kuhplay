@@ -24,6 +24,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::sync::LockExt;
+
 use uuid::Uuid;
 
 use crate::core::{Stage, SurfaceGeometry};
@@ -150,8 +152,7 @@ impl Compositor {
         let (cw, ch) = (canvas.0.max(1), canvas.1.max(1));
         let canvas_frame = Arc::new(VideoFrame::new(cw, ch, out));
         stage_frames
-            .lock()
-            .unwrap()
+            .lock_safe()
             .insert(stage_name.to_string(), canvas_frame);
     }
 }
@@ -366,7 +367,7 @@ mod tests {
         let store = super::super::frame::new_stage_frame_store();
         let comp = Compositor::new();
         comp.composite("Stage 1", (8, 8), &surfaces, &store);
-        let canvas = store.lock().unwrap().get("Stage 1").cloned().unwrap();
+        let canvas = store.lock_safe().get("Stage 1").cloned().unwrap();
         assert_eq!(canvas.width, 8);
         assert_eq!(canvas.height, 8);
         // Mitte = skaliertes Rot.
@@ -411,7 +412,7 @@ mod tests {
         let store = super::super::frame::new_stage_frame_store();
         let comp = Compositor::new();
         comp.composite("S", (4, 4), &surfaces, &store);
-        let canvas = store.lock().unwrap().get("S").cloned().unwrap();
+        let canvas = store.lock_safe().get("S").cloned().unwrap();
         // Jedes Pixel muss grün sein (nur rechte Quellenhälfte landet).
         for px in canvas.rgba.chunks_exact(4) {
             assert_eq!(px, &[0, 255, 0, 255], "AoI crop must show only green half");
@@ -457,7 +458,7 @@ mod tests {
         let store = super::super::frame::new_stage_frame_store();
         let comp = Compositor::new();
         comp.composite("S", (8, 4), &surfaces, &store);
-        let canvas = store.lock().unwrap().get("S").cloned().unwrap();
+        let canvas = store.lock_safe().get("S").cloned().unwrap();
         let px_at = |x: u32| &canvas.rgba[((2 * 8) + x) as usize * 4..][..4];
         // x=0..3: blau (nur linke Surface).
         assert_eq!(px_at(0), &[0, 0, 255, 255]);
@@ -504,7 +505,7 @@ mod tests {
         let store = super::super::frame::new_stage_frame_store();
         let comp = Compositor::new();
         comp.composite("S", (4, 4), &surfaces, &store);
-        let canvas = store.lock().unwrap().get("S").cloned().unwrap();
+        let canvas = store.lock_safe().get("S").cloned().unwrap();
         assert_eq!(
             &canvas.rgba[..4],
             &[255, 0, 0, 255],
@@ -515,7 +516,7 @@ mod tests {
         let surfaces = vec![(Uuid::new_v4(), 0, hidden, Some(red.clone()), 1.0)];
         let store2 = super::super::frame::new_stage_frame_store();
         comp.composite("S2", (4, 4), &surfaces, &store2);
-        let canvas2 = store2.lock().unwrap().get("S2").cloned().unwrap();
+        let canvas2 = store2.lock_safe().get("S2").cloned().unwrap();
         assert_eq!(
             &canvas2.rgba[..4],
             &[0, 0, 0, 0],
@@ -536,7 +537,7 @@ mod tests {
         let store = super::super::frame::new_stage_frame_store();
         let comp = Compositor::new();
         comp.composite("S", (2, 2), &surfaces, &store);
-        let canvas = store.lock().unwrap().get("S").cloned().unwrap();
+        let canvas = store.lock_safe().get("S").cloned().unwrap();
         // 50 % Weiß über transparent = Weiß mit Alpha 127 (un-premultiplied,
         // Key/Fill braucht die echte Alpha).
         let px = &canvas.rgba[..4];
@@ -599,7 +600,7 @@ mod blend_mode_tests {
         let store = new_stage_frame_store();
         let comp = Compositor::new();
         comp.composite("S", (2, 2), &surfaces, &store);
-        let out = store.lock().unwrap().get("S").cloned().unwrap();
+        let out = store.lock_safe().get("S").cloned().unwrap();
         assert_eq!(
             &out.rgba[0..4],
             &[0, 0, 255, 255],
@@ -618,7 +619,7 @@ mod blend_mode_tests {
         ];
         let store = new_stage_frame_store();
         comp.composite("S2", (2, 2), &surfaces, &store);
-        let out = store.lock().unwrap().get("S2").cloned().unwrap();
+        let out = store.lock_safe().get("S2").cloned().unwrap();
         assert_eq!(
             &out.rgba[0..4],
             &[0, 0, 255, 255],

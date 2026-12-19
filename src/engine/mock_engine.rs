@@ -37,6 +37,7 @@
 //! UI und Engine teilen ausschließlich die Kanäle in [`EngineHandle`] –
 //! der UI-Thread blockiert nie.
 
+use crate::sync::LockExt;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -103,19 +104,18 @@ impl EngineHandle {
 
     /// Neuestes Video-Frame eines Cues (Real-Engine), falls vorhanden.
     pub fn latest_frame(&self, cue_id: Uuid) -> Option<Arc<VideoFrame>> {
-        self.frames.lock().unwrap().get(&cue_id).cloned()
+        self.frames.lock_safe().get(&cue_id).cloned()
     }
 
     /// Läuft für diesen Cue eine Audio-Voice (Audio- oder Video-Cue mit Ton)?
     pub fn has_audio_voice(&self, cue_id: Uuid) -> bool {
-        self.audio_voices.lock().unwrap().contains(&cue_id)
+        self.audio_voices.lock_safe().contains(&cue_id)
     }
 
     /// Aktuelle Deckkraft (Opacity) eines Cues (Default 1.0 = voll deckend).
     pub fn opacity(&self, cue_id: Uuid) -> f32 {
         self.opacities
-            .lock()
-            .unwrap()
+            .lock_safe()
             .get(&cue_id)
             .copied()
             .unwrap_or(1.0)
@@ -123,12 +123,12 @@ impl EngineHandle {
 
     /// Aktuelles kompositioniertes Stage-Canvas (Compositor).
     pub fn latest_stage_frame(&self, stage: &str) -> Option<Arc<VideoFrame>> {
-        self.stage_frames.lock().unwrap().get(stage).cloned()
+        self.stage_frames.lock_safe().get(stage).cloned()
     }
 
     /// Aktuelles Route-Bild (Video-Routing; Real-Engine rendert, Mock leer).
     pub fn latest_route_frame(&self, route: Uuid) -> Option<Arc<VideoFrame>> {
-        self.route_frames.lock().unwrap().get(&route).cloned()
+        self.route_frames.lock_safe().get(&route).cloned()
     }
 }
 
@@ -207,7 +207,6 @@ struct SlideShowState {
     /// Aktueller Slide-Index.
     index: usize,
     /// Zeitpunkt des Starts (nach Pre-Wait) – Basis für Auto-Advance.
-    #[allow(dead_code)]
     started_at: Duration,
     /// Nächster automatischer Wechsel (nur bei `auto_advance`).
     next_advance_at: Option<Duration>,
@@ -217,15 +216,6 @@ struct SlideShowState {
 struct ActiveHtml {
     /// Geladene Quelle (eine produktive Engine rendert sie via `wry`).
     source: HtmlSource,
-    /// Ziel-Stage (eine produktive Engine routet hierhin).
-    #[allow(dead_code)]
-    stage: Option<String>,
-    /// Video-Layer (Reihenfolge der Überlagerung).
-    #[allow(dead_code)]
-    layer: u32,
-    /// Zeitpunkt der Aktivierung (nach Pre-Wait).
-    #[allow(dead_code)]
-    started_at: Duration,
     /// Protokollierte JS-Trigger: (Zeitpunkt, Script).
     js_log: Vec<(Duration, String)>,
     /// Protokollierte JSON-Pushes: (Zeitpunkt, Payload).
@@ -234,14 +224,6 @@ struct ActiveHtml {
 
 /// Ein laufender (simulierter) Playback.
 struct ActivePlayback {
-    #[allow(dead_code)]
-    path: Option<String>,
-    #[allow(dead_code)]
-    route: Option<crate::core::AudioRoute>,
-    /// Ziel-Stage (Video/HTML5/Diashow – eine produktive Engine routet hierhin).
-    stage: Option<String>,
-    /// Video-Layer (Reihenfolge der Überlagerung).
-    layer: u32,
     /// Art des Playbacks (Media/HTML5/Diashow).
     kind: PlaybackKind,
     /// Zeitpunkt des Command-Eingangs (Basis für Pre-Wait).
@@ -642,8 +624,8 @@ impl<C: Clock> MediaEngine for MockMediaEngine<C> {
                 slices,
                 route,
                 timecode_in,
-                stage,
-                layer,
+                stage: _,
+                layer: _,
                 // Surface-Geometrie (AoI/Hard-Edge) ist Real-Engine-Compositor;
                 // die Mock-Engine bildet keine Pixel ab und ignoriert sie.
                 surface: _,
@@ -684,10 +666,6 @@ impl<C: Clock> MediaEngine for MockMediaEngine<C> {
                 self.active.insert(
                     cue_id,
                     ActivePlayback {
-                        path,
-                        route,
-                        stage,
-                        layer,
                         kind: PlaybackKind::Media,
                         received_at: now,
                         pre_wait,
@@ -716,10 +694,6 @@ impl<C: Clock> MediaEngine for MockMediaEngine<C> {
                 self.active.insert(
                     cue_id,
                     ActivePlayback {
-                        path: None,
-                        route: None,
-                        stage: None,
-                        layer: 0,
                         kind: PlaybackKind::Wait,
                         received_at: now,
                         pre_wait,
@@ -1009,10 +983,6 @@ impl<C: Clock> MediaEngine for MockMediaEngine<C> {
                 self.active.insert(
                     cue_id,
                     ActivePlayback {
-                        path: None,
-                        route: None,
-                        stage,
-                        layer,
                         kind: PlaybackKind::Html(source),
                         received_at: now,
                         pre_wait,
@@ -1034,8 +1004,8 @@ impl<C: Clock> MediaEngine for MockMediaEngine<C> {
             EngineCommand::PlaySlideShow {
                 cue_id,
                 show,
-                stage,
-                layer,
+                stage: _,
+                layer: _,
                 duration,
                 pre_wait,
                 post_wait,
@@ -1062,10 +1032,6 @@ impl<C: Clock> MediaEngine for MockMediaEngine<C> {
                 self.active.insert(
                     cue_id,
                     ActivePlayback {
-                        path: None,
-                        route: None,
-                        stage,
-                        layer,
                         kind: PlaybackKind::SlideShow(SlideShowState {
                             show,
                             index: 0,
@@ -1283,7 +1249,7 @@ impl<C: Clock> MediaEngine for MockMediaEngine<C> {
         let mut finished_now = Vec::new();
         let mut post_wait_elapsed = Vec::new();
         // Beim Start aktivierte WebView-Instanzen (Cue-ID, Quelle, Stage, Layer).
-        let mut html_starts: Vec<(Uuid, HtmlSource, Option<String>, u32)> = Vec::new();
+        let mut html_starts: Vec<(Uuid, HtmlSource)> = Vec::new();
         for (cue_id, playback) in &mut self.active {
             // Post-Wait-Phase nach Finished.
             if let Some(finished_at) = playback.finished_at {
@@ -1305,12 +1271,7 @@ impl<C: Clock> MediaEngine for MockMediaEngine<C> {
                     match &mut playback.kind {
                         PlaybackKind::Html(source) => {
                             // WebView-Instanz wird aktiv (JS-Bridge ab jetzt offen).
-                            html_starts.push((
-                                *cue_id,
-                                source.clone(),
-                                playback.stage.clone(),
-                                playback.layer,
-                            ));
+                            html_starts.push((*cue_id, source.clone()));
                         }
                         PlaybackKind::SlideShow(state) => {
                             // Diashow startet auf Slide 0.
@@ -1428,15 +1389,11 @@ impl<C: Clock> MediaEngine for MockMediaEngine<C> {
         }
         // WebView-Instanzen aktivieren (nach dem Playback-Loop, damit die
         // Borrows von `active` abgelaufen sind).
-        for (cue_id, source, stage, layer) in html_starts {
-            let at = self.clock.now();
+        for (cue_id, source) in html_starts {
             self.html.insert(
                 cue_id,
                 ActiveHtml {
                     source,
-                    stage,
-                    layer,
-                    started_at: at,
                     js_log: Vec::new(),
                     json_log: Vec::new(),
                 },

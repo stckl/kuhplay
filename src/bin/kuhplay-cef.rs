@@ -22,6 +22,7 @@
 //! `windowless_frame_rate` (60 fps) auf transparentem Hintergrund – hier
 //! nach RGBA (straight alpha für Key/Fill) konvertiert.
 
+use kuhplay::sync::LockExt;
 use std::io::{BufRead, Write};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -126,7 +127,7 @@ wrap_render_handler! {
     impl RenderHandler {
         fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
             if let Some(r) = rect {
-                let (w, h) = *self.shared.view.lock().unwrap();
+                let (w, h) = *self.shared.view.lock_safe();
                 *r = Rect { x: 0, y: 0, width: w, height: h };
             }
         }
@@ -142,8 +143,8 @@ wrap_render_handler! {
             }
             // Shared Memory: jedes Bild in Zielgröße sofort weiterreichen
             // (Tempo = CEF-Bildrate, kein Anfrage-Antwort-Takt).
-            if let Some(shm) = self.shared.shm.lock().unwrap().as_mut() {
-                let view = *self.shared.view.lock().unwrap();
+            if let Some(shm) = self.shared.shm.lock_safe().as_mut() {
+                let view = *self.shared.view.lock_safe();
                 if (width, height) == view {
                     match shm.write(w, h, |dst| bgra_to_rgba_into(src, dst)) {
                         Ok((slot, seq)) => {
@@ -162,16 +163,16 @@ wrap_render_handler! {
                 return;
             }
             let data = src.to_vec();
-            *self.shared.frame.lock().unwrap() = Some((w, h, data));
+            *self.shared.frame.lock_safe() = Some((w, h, data));
             // Offener Snapshot mit genau dieser Größe → sofort als Frame senden.
-            let pending = self.shared.pending.lock().unwrap().take();
+            let pending = self.shared.pending.lock_safe().take();
             if let Some((pw, ph)) = pending {
                 if pw == w && ph == h {
-                    if let Some((_, _, bgra)) = self.shared.frame.lock().unwrap().clone() {
+                    if let Some((_, _, bgra)) = self.shared.frame.lock_safe().clone() {
                         emit_frame(&self.events, w, h, &bgra);
                     }
                 } else {
-                    *self.shared.pending.lock().unwrap() = Some((pw, ph));
+                    *self.shared.pending.lock_safe() = Some((pw, ph));
                 }
             }
         }
@@ -204,7 +205,7 @@ wrap_load_handler! {
             }
             // Bridge sicher einhängen (on_load_start ist zu früh für manche Seiten).
             f.execute_java_script(Some(&CefString::from(BRIDGE_JS)), None, 0);
-            *self.shared.loaded_at.lock().unwrap() = Some(std::time::Instant::now());
+            *self.shared.loaded_at.lock_safe() = Some(std::time::Instant::now());
             let _ = self.events.send("{\"loaded\":true}".to_string());
         }
         fn on_load_error(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, code: Errorcode, url: Option<&CefString>, error: Option<&CefString>) {
@@ -538,8 +539,7 @@ fn main() {
         do_message_loop_work();
         let overdue = shared
             .loaded_at
-            .lock()
-            .unwrap()
+            .lock_safe()
             .is_some_and(|at| at.elapsed() >= PAINT_FALLBACK);
         if overdue
             && !shared
@@ -567,7 +567,7 @@ fn main() {
                     .and_then(|v| v.as_str())
                 {
                     match FrameShmWriter::open(std::path::Path::new(path)) {
-                        Ok(writer) => *shared.shm.lock().unwrap() = Some(writer),
+                        Ok(writer) => *shared.shm.lock_safe() = Some(writer),
                         Err(err) => emit_error(&format!("shm {path}: {err}")),
                     }
                 } else if let Some(load) = cmd.get("load") {
@@ -624,9 +624,9 @@ fn main() {
                     let size = (w.max(1) as i32, h.max(1) as i32);
                     // Shared Memory: OnPaint liefert ohnehin jedes Bild – nur
                     // bei neuer Größe neu zeichnen lassen.
-                    if shared.shm.lock().unwrap().is_some() {
-                        let changed = *shared.view.lock().unwrap() != size;
-                        *shared.view.lock().unwrap() = size;
+                    if shared.shm.lock_safe().is_some() {
+                        let changed = *shared.view.lock_safe() != size;
+                        *shared.view.lock_safe() = size;
                         if changed {
                             if let Some(host) = browser.host() {
                                 host.was_resized();
@@ -636,13 +636,13 @@ fn main() {
                         continue;
                     }
                     // View auf Zielgröße → nächster OnPaint rendert direkt passend.
-                    *shared.view.lock().unwrap() = size;
-                    *shared.pending.lock().unwrap() = Some((w.max(1), h.max(1)));
+                    *shared.view.lock_safe() = size;
+                    *shared.pending.lock_safe() = Some((w.max(1), h.max(1)));
                     if let Some(host) = browser.host() {
                         host.invalidate(PaintElementType::VIEW);
                     }
                     // Fallback: letzter Frame skaliert, falls kein OnPaint folgt.
-                    if let Some((fw, fh, bgra)) = shared.frame.lock().unwrap().clone() {
+                    if let Some((fw, fh, bgra)) = shared.frame.lock_safe().clone() {
                         if (fw, fh) != (w, h) {
                             let rgba = scale_bgra_to_rgba(&bgra, fw, fh, w, h);
                             let b64 = base64::engine::general_purpose::STANDARD.encode(&rgba);
@@ -652,7 +652,7 @@ fn main() {
                                 "{{\"frame\":{{\"width\":{w},\"height\":{h},\"rgba_b64\":\"{b64}\"}}}}"
                             );
                             let _ = so.flush();
-                            *shared.pending.lock().unwrap() = None;
+                            *shared.pending.lock_safe() = None;
                         }
                     }
                 }

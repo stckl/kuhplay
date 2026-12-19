@@ -9,6 +9,7 @@
 
 use crate::core::ShowResult;
 use crate::engine::frame::VideoFrame;
+use crate::sync::LockExt;
 
 /// Konfiguration einer Decklink-Ausgabe.
 #[derive(Debug, Clone)]
@@ -323,7 +324,7 @@ impl DecklinkSink {
         match self {
             Self::Native(out) => out.push_frame(frame),
             Self::Capture(counter) => {
-                *counter.lock().unwrap() += 1;
+                *counter.lock_safe() += 1;
                 Ok(())
             }
         }
@@ -333,7 +334,7 @@ impl DecklinkSink {
     pub fn frames_pushed(&self) -> u64 {
         match self {
             Self::Native(out) => out.frames_pushed(),
-            Self::Capture(counter) => *counter.lock().unwrap(),
+            Self::Capture(counter) => *counter.lock_safe(),
         }
     }
 

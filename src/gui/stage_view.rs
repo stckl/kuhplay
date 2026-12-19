@@ -17,6 +17,7 @@
 //!
 //! * NDI-Out: Route-Bild zusätzlich als NDI-Stream senden.
 
+use crate::sync::LockExt;
 use egui::{
     Color32, ColorImage, Context, RichText, TextureOptions, Vec2, ViewportBuilder, ViewportId,
 };
@@ -42,7 +43,7 @@ pub fn stage_texture(
     stage_frames: &StageFrameStore,
     stage_name: &str,
 ) -> Option<(egui::TextureHandle, u32, u32)> {
-    let frame = stage_frames.lock().unwrap().get(stage_name).cloned()?;
+    let frame = stage_frames.lock_safe().get(stage_name).cloned()?;
     let image = ColorImage::from_rgba_unmultiplied(
         [frame.width as usize, frame.height as usize],
         &frame.rgba,
@@ -263,7 +264,7 @@ pub fn draw_device_outputs(app: &mut ShowApp, ctx: &Context) {
             continue;
         }
         let closed = app.closed_device_outputs.clone();
-        if closed.lock().unwrap().contains(&display.id) {
+        if closed.lock_safe().contains(&display.id) {
             continue;
         }
         let panic_requests = app.output_panic_requests.clone();
@@ -338,7 +339,7 @@ pub fn draw_device_outputs(app: &mut ShowApp, ctx: &Context) {
                 ctx.request_repaint_of(egui::ViewportId::ROOT);
             }
             if ctx.input(|i| i.viewport().close_requested()) {
-                closed.lock().unwrap().insert(display_id);
+                closed.lock_safe().insert(display_id);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 return;
             }
@@ -392,7 +393,7 @@ pub fn draw_device_outputs(app: &mut ShowApp, ctx: &Context) {
                             );
                         }
                         if resp.clicked() {
-                            closed.lock().unwrap().insert(display_id);
+                            closed.lock_safe().insert(display_id);
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                         resp.on_hover_text("Close this output (Esc)");
@@ -409,7 +410,7 @@ pub fn draw_device_outputs(app: &mut ShowApp, ctx: &Context) {
                                 height,
                             } => (x as f32, y as f32, width as f32, height as f32),
                         };
-                        let frame = route_frames.lock().unwrap().get(&route.id).cloned();
+                        let frame = route_frames.lock_safe().get(&route.id).cloned();
                         let Some(frame) = frame else {
                             continue; // Noch kein Route-Bild (Engine startet).
                         };
@@ -491,7 +492,7 @@ pub fn draw_device_outputs(app: &mut ShowApp, ctx: &Context) {
                             continue; // liegt komplett außerhalb → nichts zeigen
                         };
                         // Stage-Frame (komponiertes Canvas) auf das Placement-Rechteck.
-                        let Some(frame) = stage_frames.lock().unwrap().get(&name).cloned() else {
+                        let Some(frame) = stage_frames.lock_safe().get(&name).cloned() else {
                             continue;
                         };
                         let image = ColorImage::from_rgba_unmultiplied(
@@ -572,7 +573,7 @@ pub fn draw_stage_previews(app: &mut ShowApp, ctx: &Context) {
     for (index, stage) in stages.into_iter().enumerate() {
         let closed = app.closed_previews.clone();
         let stage_id = stage.id;
-        if closed.lock().unwrap().contains(&stage_id) {
+        if closed.lock_safe().contains(&stage_id) {
             continue;
         }
         let (stage_w, stage_h) = (
@@ -605,7 +606,7 @@ pub fn draw_stage_previews(app: &mut ShowApp, ctx: &Context) {
             builder,
             move |ctx, _class| {
                 if ctx.input(|i| i.viewport().close_requested()) {
-                    closed.lock().unwrap().insert(stage_id);
+                    closed.lock_safe().insert(stage_id);
                     return;
                 }
                 egui::CentralPanel::default()
@@ -619,7 +620,7 @@ pub fn draw_stage_previews(app: &mut ShowApp, ctx: &Context) {
                             egui::vec2(space.height() / aspect, space.height())
                         };
                         let rect = egui::Rect::from_center_size(space.center(), size);
-                        let frame = stage_frames.lock().unwrap().get(&stage_name).cloned();
+                        let frame = stage_frames.lock_safe().get(&stage_name).cloned();
                         if let Some(frame) = &frame {
                             let frame = match &pattern_key {
                                 Some(key) => preview_with_pattern(

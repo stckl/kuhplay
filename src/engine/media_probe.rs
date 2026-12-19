@@ -1,6 +1,7 @@
 //! Medienlänge ohne Abspielen: Ein Hintergrund-Thread fragt ffprobe, damit die
 //! Cue-Liste die Dauer von Anfang an zeigt und das Fenster dabei frei bleibt.
 
+use crate::sync::LockExt;
 use std::collections::HashMap;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -24,7 +25,7 @@ impl MediaDurations {
 
     /// Bekannte Länge; ein neuer Pfad wird im Hintergrund nachgefragt.
     pub fn request(&self, path: &str) -> Option<Duration> {
-        let mut known = self.known.lock().unwrap();
+        let mut known = self.known.lock_safe();
         if let Some(duration) = known.get(path) {
             return *duration;
         }
@@ -35,7 +36,7 @@ impl MediaDurations {
     }
 
     fn send(&self, path: &str) {
-        let mut queue = self.queue.lock().unwrap();
+        let mut queue = self.queue.lock_safe();
         let sender = queue.get_or_insert_with(|| {
             let (tx, rx) = crossbeam_channel::unbounded::<String>();
             let known = self.known.clone();
@@ -43,7 +44,7 @@ impl MediaDurations {
             std::thread::spawn(move || {
                 for path in rx {
                     let duration = probe_duration(&path);
-                    known.lock().unwrap().insert(path, duration);
+                    known.lock_safe().insert(path, duration);
                 }
             });
             tx

@@ -20,6 +20,7 @@
 //! Angaben: `label`, `required`, `localized` (ein Wert je Sprache aus
 //! `languages`), `minItems`, `default`, `example`, `description`.
 
+use crate::sync::LockExt;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -366,7 +367,7 @@ impl TemplateSchemaCache {
     /// Felddefinition der Datei `path` (`None` = keine oder unlesbar).
     pub fn for_file(&self, path: &Path) -> Option<Result<TemplateSchema, String>> {
         let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-        let mut entries = self.entries.lock().unwrap();
+        let mut entries = self.entries.lock_safe();
         if let Some((at, schema)) = entries.get(path) {
             if *at == modified {
                 return schema.clone();

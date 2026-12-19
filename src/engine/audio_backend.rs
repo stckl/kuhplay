@@ -23,6 +23,7 @@
 //! * Besseres Resampling (rubato) statt linearer Interpolation.
 //! * Low-Latency-Puffer konfigurierbar (`StreamConfig::buffer_size`).
 
+use crate::sync::LockExt;
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicU16, AtomicU8, Ordering};
@@ -285,9 +286,9 @@ impl AudioBackend {
         let frames = data.len() / channels;
         let outputs: [u16; AUDIO_CHANNEL_COUNT] =
             std::array::from_fn(|i| outputs[i].load(Ordering::Relaxed));
-        let voices = mixer.lock().unwrap();
+        let voices = mixer.lock_safe();
         for voice in voices.values() {
-            let mut v = voice.lock().unwrap();
+            let mut v = voice.lock_safe();
             if v.paused || v.finished {
                 continue;
             }
@@ -328,13 +329,12 @@ impl AudioBackend {
         if let Some(pre) = self.preloaded.remove(&cue_id) {
             if pre.path == path && pre.seek == seek && pre.route == route {
                 {
-                    let mut shared = pre.voice.voice.lock().unwrap();
+                    let mut shared = pre.voice.voice.lock_safe();
                     shared.paused = false;
                     shared.drained_frames = 0;
                 }
                 self.mixer
-                    .lock()
-                    .unwrap()
+                    .lock_safe()
                     .insert(cue_id, pre.voice.voice.clone());
                 self.voices.insert(cue_id, pre.voice);
                 return Ok(());
@@ -342,10 +342,7 @@ impl AudioBackend {
             let _ = pre.voice.control.send(AudioControl::Stop);
         }
         let voice = self.spawn_voice(cue_id, path, seek, route, false)?;
-        self.mixer
-            .lock()
-            .unwrap()
-            .insert(cue_id, voice.voice.clone());
+        self.mixer.lock_safe().insert(cue_id, voice.voice.clone());
         self.voices.insert(cue_id, voice);
         Ok(())
     }
@@ -390,7 +387,7 @@ impl AudioBackend {
     /// schon zu Ende)? `None` = nichts vorgeladen.
     pub fn preload_ready(&self, cue_id: Uuid) -> Option<bool> {
         let pre = self.preloaded.get(&cue_id)?;
-        let shared = pre.voice.voice.lock().unwrap();
+        let shared = pre.voice.voice.lock_safe();
         let need =
             (self.stream_sample_rate as f32 * shared.channels as f32 * PRELOAD_READY_SECS) as usize;
         Some(shared.eof || shared.queue.len() >= need)
@@ -480,14 +477,14 @@ impl AudioBackend {
     /// Pausiert eine Voice (Mixer gibt Stille aus, Position friert ein).
     pub fn pause(&mut self, cue_id: Uuid) {
         if let Some(v) = self.voices.get(&cue_id) {
-            v.voice.lock().unwrap().paused = true;
+            v.voice.lock_safe().paused = true;
         }
     }
 
     /// Setzt eine pausierte Voice fort.
     pub fn resume(&mut self, cue_id: Uuid) {
         if let Some(v) = self.voices.get(&cue_id) {
-            v.voice.lock().unwrap().paused = false;
+            v.voice.lock_safe().paused = false;
         }
     }
 
@@ -495,14 +492,14 @@ impl AudioBackend {
     pub fn stop_voice(&mut self, cue_id: Uuid) {
         if let Some(voice) = self.voices.remove(&cue_id) {
             let _ = voice.control.send(AudioControl::Stop);
-            self.mixer.lock().unwrap().remove(&cue_id);
+            self.mixer.lock_safe().remove(&cue_id);
         }
     }
 
     /// Setzt die Lautstärke einer Voice (0.0 – 1.0).
     pub fn set_volume(&mut self, cue_id: Uuid, volume: f32) {
         if let Some(v) = self.voices.get(&cue_id) {
-            v.voice.lock().unwrap().volume = volume.clamp(0.0, 1.0);
+            v.voice.lock_safe().volume = volume.clamp(0.0, 1.0);
         }
     }
 
@@ -511,7 +508,7 @@ impl AudioBackend {
         if let Some(v) = self.voices.get(&cue_id) {
             // Queue leeren + Position zurücksetzen, dann Decoder re-seeken.
             {
-                let mut shared = v.voice.lock().unwrap();
+                let mut shared = v.voice.lock_safe();
                 shared.queue.clear();
                 shared.drained_frames = 0;
                 shared.eof = false;
@@ -528,7 +525,7 @@ impl AudioBackend {
         let Some(v) = self.voices.get(&cue_id) else {
             return false;
         };
-        let mut shared = v.voice.lock().unwrap();
+        let mut shared = v.voice.lock_safe();
         let frames = (delta.as_secs_f64() * f64::from(self.stream_sample_rate)).round() as usize;
         let samples = frames * shared.channels;
         if shared.queue.len() < samples {
@@ -542,7 +539,7 @@ impl AudioBackend {
     /// Medien-Position (sample-genau aus den gedrainten Frames).
     pub fn position(&self, cue_id: Uuid) -> Option<Duration> {
         let v = self.voices.get(&cue_id)?;
-        let shared = v.voice.lock().unwrap();
+        let shared = v.voice.lock_safe();
         Some(Duration::from_secs_f64(
             shared.drained_frames as f64 / self.stream_sample_rate as f64,
         ))
@@ -552,7 +549,7 @@ impl AudioBackend {
     pub fn is_finished(&self, cue_id: Uuid) -> bool {
         self.voices
             .get(&cue_id)
-            .map(|v| v.voice.lock().unwrap().finished)
+            .map(|v| v.voice.lock_safe().finished)
             .unwrap_or(false)
     }
 
@@ -614,7 +611,7 @@ fn decode_loop(
             Err(err) => {
                 tracing::warn!(path = %current_path, %err, "audio decode failed");
                 // Fehler melden und auf Control warten (Engine stoppt/restartet).
-                voice.lock().unwrap().eof = true;
+                voice.lock_safe().eof = true;
                 wait_for_control(control, &state);
                 if state.load(Ordering::Relaxed) == STOPPED {
                     break;
@@ -689,7 +686,7 @@ fn decode_loop(
                 if state.load(Ordering::Relaxed) != RUN {
                     break;
                 }
-                let mut v = voice.lock().unwrap();
+                let mut v = voice.lock_safe();
                 let room = cap.saturating_sub(v.queue.len());
                 if room == 0 {
                     drop(v);
@@ -704,7 +701,7 @@ fn decode_loop(
         }
 
         // EOF: Flag setzen und auf Control warten (Loop via Seek(0)).
-        voice.lock().unwrap().eof = true;
+        voice.lock_safe().eof = true;
         wait_for_control(control, &state);
         match state.load(Ordering::Relaxed) {
             STOPPED => break,
@@ -889,7 +886,14 @@ fn open_decoder(
     out_rate: u32,
     out_channels: usize,
 ) -> Result<DecoderSession, String> {
-    match open_native(path, seek) {
+    let native = if is_mpeg_program_stream(path) {
+        // Symphonia hält MPEG-PS fälschlich für einen MP2-Rohstrom: öffnet
+        // die Datei, liefert aber keine Samples → direkt über ffmpeg.
+        Err("MPEG program stream".to_string())
+    } else {
+        open_native(path, seek)
+    };
+    match native {
         Ok(session) => Ok(session),
         Err(native) if has_audio_stream(path) => {
             tracing::debug!(%path, %native, "audio via ffmpeg");
@@ -897,6 +901,17 @@ fn open_decoder(
         }
         Err(_) => Err(format!("no audio track in {path}")),
     }
+}
+
+/// MPEG-1/2-Programmstrom (`.mpg`, `.vob` …), erkannt am Pack-Header
+/// `00 00 01 BA` – unabhängig von der Dateiendung.
+fn is_mpeg_program_stream(path: &str) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 4];
+    std::fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut head))
+        .is_ok()
+        && head == [0x00, 0x00, 0x01, 0xBA]
 }
 
 /// Öffnet Datei, wählt den Audio-Track und seeked an `seek`.
@@ -1222,7 +1237,7 @@ mod tests {
     ];
 
     /// Fortlaufender Patch ab Kanal `first` (0-basiert), Kanal n → Ausgang n.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // Mixer-Signatur: alle Parameter fachlich nötig
     fn mix_patch(
         data: &mut [f32],
         device_channels: usize,

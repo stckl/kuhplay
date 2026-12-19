@@ -47,7 +47,7 @@ use crate::engine::frame::VideoFrame;
 /// die Region wird auf das Fenster beschritten (leer = nichts), kein Crop
 /// = die ganze Stage. `stage_edge`/`stage_soft_edge`: Randabblendung der
 /// Stage am Route-Ausgang (Soft Edge = Gamma-Kurve, Hard Edge = linear).
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // Zeichen-Helfer: Quelle, Ziel und Geometrie fachlich nötig
 pub fn render_region_into(
     target: &mut VideoFrame,
     route_w: u32,

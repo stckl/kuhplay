@@ -19,6 +19,7 @@
 // Die vtable-Signaturen kommen aus der SDK-IDL (DoesSupportVideoMode hat 8 Parameter).
 #![allow(clippy::too_many_arguments)]
 
+use crate::sync::LockExt;
 use std::ffi::c_void;
 
 use windows::Win32::System::Com::{
@@ -354,7 +355,7 @@ struct ScheduledCallback {
 
 impl IDeckLinkVideoOutputCallback_Impl for ScheduledCallback_Impl {
     unsafe fn ScheduledFrameCompleted(&self, _completedframe: *mut c_void, result: u32) -> HRESULT {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_safe();
         if let Some(index) = st.in_flight.pop_front() {
             st.free.push(index);
         }
@@ -582,7 +583,7 @@ impl ComDeckLinkOutput {
         let state = self.sched.clone().expect("geplante Ausgabe aktiv");
         self.frames_pushed += 1;
         let (index, mut time, frame_dur, time_scale, started) = {
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock_safe();
             let Some(index) = st.free.pop() else {
                 st.dropped += 1;
                 return Ok(());
@@ -626,7 +627,7 @@ impl ComDeckLinkOutput {
                 self.output
                     .ScheduleVideoFrame(pooled.frame.as_raw(), time, frame_dur, time_scale);
             let start_now = {
-                let mut st = state.lock().unwrap();
+                let mut st = state.lock_safe();
                 if underrun {
                     st.late += 1;
                 }
@@ -711,7 +712,7 @@ impl ComDeckLinkOutput {
         self.sched
             .as_ref()
             .map(|s| {
-                let st = s.lock().unwrap();
+                let st = s.lock_safe();
                 (st.late, st.dropped, st.in_flight.len() as u64)
             })
             .unwrap_or((0, 0, 0))
@@ -748,7 +749,7 @@ impl Drop for ComDeckLinkOutput {
             unsafe {
                 if let Some(state) = &self.sched {
                     let (started, time_scale) = {
-                        let st = state.lock().unwrap();
+                        let st = state.lock_safe();
                         (st.started, st.time_scale)
                     };
                     if started {
