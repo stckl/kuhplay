@@ -8,9 +8,9 @@
 //! Ausgabe öffnen (UYVY-Frames pushen), schließen. Status-Meldungen für
 //! „Treiber fehlt“ und „Treiber da, aber 0 Geräte“ (G5/G8).
 
-use crate::core::{ShowError, ShowResult};
-use crate::engine::decklink::{bmd_display_mode, rgba_to_uyvy422_cs, ColorSpace, DecklinkConfig};
-use crate::engine::frame::VideoFrame;
+use crate::decklink::{bmd_display_mode, rgba_to_uyvy422_cs, ColorSpace, DecklinkConfig};
+use crate::error::{OutputError as ShowError, OutputResult as ShowResult};
+use crate::frame::VideoFrame;
 
 /// Treiber/Bridge vorhanden? (bei „ja, aber 0 Geräte“ siehe `list_devices` + Meldung).
 pub fn available() -> bool {
@@ -32,7 +32,7 @@ pub fn devices_with_hint() -> (bool, Vec<String>, Option<String>) {
     // U3: Treiberversion < 16.0 klar benennen (SDK-16.0-Layout wird gebraucht).
     let mut hint = driver_version()
         .as_deref()
-        .and_then(crate::engine::decklink::driver_version_warning);
+        .and_then(crate::decklink::driver_version_warning);
     if hint.is_none() && devices.is_empty() {
         hint = Some("DeckLink driver is present but no device was found. After a macOS update, reinstall/register Desktop Video (the setup may look active).".to_string());
     }
@@ -152,7 +152,7 @@ impl NativeOutput {
 #[cfg(target_os = "windows")]
 mod platform {
     use super::*;
-    use crate::engine::decklink_com::{list_devices as com_list, ComDeckLinkOutput};
+    use crate::decklink_com::{list_devices as com_list, ComDeckLinkOutput};
 
     pub struct Output {
         com: ComDeckLinkOutput,
@@ -163,7 +163,7 @@ mod platform {
     }
 
     pub fn driver_version() -> Option<String> {
-        crate::engine::decklink_com::driver_version()
+        crate::decklink_com::driver_version()
     }
 
     pub fn list_devices() -> Vec<String> {
@@ -209,7 +209,7 @@ mod platform {
     }
 }
 
-#[cfg(all(not(target_os = "windows"), feature = "decklink"))]
+#[cfg(all(not(target_os = "windows"), feature = "decklink-sdk"))]
 mod platform {
     use super::*;
     use std::ffi::{c_char, c_void, CString};
@@ -383,7 +383,7 @@ mod platform {
     }
 }
 
-#[cfg(all(not(target_os = "windows"), not(feature = "decklink")))]
+#[cfg(all(not(target_os = "windows"), not(feature = "decklink-sdk")))]
 mod platform {
     use super::*;
 
@@ -408,7 +408,7 @@ mod platform {
         _height: u32,
     ) -> ShowResult<(Output, String)> {
         Err(ShowError::Engine(
-            "native DeckLink build missing (compile with --features decklink)".into(),
+            "native DeckLink build missing (compile with --features decklink-sdk)".into(),
         ))
     }
 

@@ -5,8 +5,8 @@
 //! ## Protokoll
 //!
 //! App → WebView (stdin):
-//! * `{"load": <HtmlSource>}` – Quelle laden (File/Url/Inline, siehe
-//!   [`crate::core::HtmlSource`])
+//! * `{"load": <PageSource>}` – Quelle laden (File/Url/Inline, siehe
+//!   [`crate::page::PageSource`])
 //! * `{"eval": "<js>"}` – JavaScript ausführen
 //! * `{"push_json": <payload>}` – JSON an `window.onShowControlData` pushen
 //! * `{"snapshot": {"width": W, "height": H}}` – Frame-Snapshot anfordern
@@ -31,7 +31,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use crossbeam_channel::Receiver;
 use uuid::Uuid;
 
-use crate::core::HtmlSource;
+use crate::page::PageSource;
 
 /// Events vom WebView-Subprocess.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,7 +76,13 @@ pub struct WebviewInstance {
 
 impl WebviewInstance {
     /// Startet den WebView-Subprocess und lädt die Quelle.
-    pub fn spawn(binary: &Path, cue_id: Uuid, source: &HtmlSource) -> std::io::Result<Self> {
+    /// `source`: [`PageSource`] oder etwas, das sich darin umwandeln lässt (z. B. KuhPlays `&HtmlSource`).
+    pub fn spawn(
+        binary: &Path,
+        cue_id: Uuid,
+        source: impl Into<PageSource>,
+    ) -> std::io::Result<Self> {
+        let source: PageSource = source.into();
         let mut child = Command::new(binary)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -93,7 +99,7 @@ impl WebviewInstance {
         // Reader-Thread: stdout-Zeilen → Events (App pollt non-blocking); er
         // kopiert gemeldete Bilder gleich aus dem Shared Memory.
         let (tx, rx) = crossbeam_channel::unbounded();
-        let mut shm = super::frame_shm::FrameShmReader::new(shm_path.clone());
+        let mut shm = crate::frame_shm::FrameShmReader::new(shm_path.clone());
         let reader = std::thread::Builder::new()
             .name(format!("kuhplay-webview-rx-{cue_id}"))
             .spawn(move || {

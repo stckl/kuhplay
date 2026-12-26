@@ -1,0 +1,36 @@
+[package]
+name = "kuh-output"
+version = "0.1.0"
+edition = "2021"
+description = "Gemeinsame Ausgabe von KuhPlay und Bauchbinder: HTML-Renderer (CEF offscreen) und DeckLink-Playout"
+license = "MIT"
+build = "build.rs"
+
+# GEMEINSAME CODEBASIS: Diese Crate nutzen KuhPlay (dieses Repo) und Bauchbinder (eigenes Repo).
+# Verbesserungen hier kommen beiden zugute – siehe README.md in diesem Ordner.
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+crossbeam-channel = "0.5"
+base64 = "0.22"
+memmap2 = "0.9"
+tracing = "0.1"
+cef = { version = "156", optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com"], optional = true }
+windows-core = { version = "0.62", optional = true }
+
+[build-dependencies]
+cc = "1"
+
+[features]
+default = []
+# HTML-Renderer als Programm (CEF offscreen) und Bündel-Werkzeug.
+cef = ["dep:cef"]
+# DeckLink-Playout (Windows: COM über DeckLinkAPI64.dll; macOS/Linux: braucht zusätzlich `decklink-sdk`).
+decklink = ["dep:windows", "dep:windows-core"]
+# macOS/Linux: C++-Brücke zum Blackmagic SDK 16.0 bauen (Header unter third_party/decklink-sdk-16.0 im kuhplay-Repo).
+decklink-sdk = ["decklink"]

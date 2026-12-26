@@ -1,4 +1,4 @@
-//! Integrationstests für das WebView-Backend (`src/engine/webview_backend.rs`)
+//! Integrationstests für das WebView-Backend (`crates/kuh-output/src/webview_backend.rs`)
 //! und dessen Engine-Integration (RealMediaEngine):
 //!
 //! * JSON-lines IPC gegen einen **Fake-WebView** (Shell-Script statt

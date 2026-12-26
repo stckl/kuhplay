@@ -145,10 +145,11 @@ und Notarisierung, sonst blockiert Gatekeeper den Start.
 ```text
 src/
 ├── core/      Domain ohne GUI: Cues, Cue-Listen, Stages/Regionen, Output Routes, Show-Datei
-├── engine/    Playout im eigenen Thread: Audio, Video, Compositor, Route-Renderer, WebView, Decklink
+├── engine/    Playout im eigenen Thread: Audio, Video, Compositor, Route-Renderer
 ├── gui/       Oberfläche mit egui: Workspace, Inspector, Stage-Editor, macOS-Menü
 ├── remote/    Web-Remote (axum), Companion, OSC, MIDI
-└── bin/       WebView-Prozess für HTML5-Cues
+└── bin/       Renderer-Prozess für HTML5-Cues (kleine main, Code in kuh-output)
+crates/kuh-output/  HTML-Renderer (CEF) und DeckLink-Playout – gemeinsam mit Bauchbinder
 companion/     Modul für Bitfocus Companion
 scripts/       Build-Skripte
 tests/         Integrationstests
@@ -159,6 +160,14 @@ GUI und Remote schicken Befehle über Kanäle an den Engine-Thread und bekommen
 Ereignisse zurück. Bedienung und Oberfläche blockieren das Playout dadurch nicht.
 Das `MediaEngine`-Trait trennt die echte Engine von einer virtuellen, mit der die
 Timing-Tests millisekundengenau und ohne Hardware laufen.
+
+### Gemeinsame Codebasis mit Bauchbinder
+
+HTML-Renderer (CEF offscreen) und DeckLink-Playout liegen in der Crate
+[`crates/kuh-output`](crates/kuh-output/README.md). Sie wird nur hier entwickelt und
+auch von **Bauchbinder** (eigenes Repo) eingebunden. Verbesserungen am Renderer oder an
+DeckLink gehören dorthin – nicht in eine Kopie –, damit beide Programme sie bekommen.
+Änderungen an ihrer Schnittstelle müssen in beiden Programmen nachgezogen werden.
 
 ## Entwicklung
 

@@ -2945,14 +2945,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
+name = "kuh-output"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "cc",
+ "cef",
+ "crossbeam-channel",
+ "memmap2",
+ "serde",
+ "serde_json",
+ "tracing",
+ "uuid",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+]
+
+[[package]]
 name = "kuhplay"
 version = "0.1.15"
 dependencies = [
  "ab_glyph",
  "axum",
  "base64 0.22.1",
- "cc",
- "cef",
  "chrono",
  "cpal",
  "crossbeam-channel",
@@ -2963,6 +2978,7 @@ dependencies = [
  "epaint_default_fonts",
  "hound",
  "image",
+ "kuh-output",
  "memmap2",
  "midir",
  "minisign",
@@ -2984,8 +3000,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
- "windows 0.62.2",
- "windows-core 0.62.2",
 ]
 
 [[package]]

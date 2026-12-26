@@ -1,4 +1,4 @@
-//! Integrationstests für die DeckLink-Ausgabe (`src/engine/decklink.rs` +
+//! Integrationstests für die DeckLink-Ausgabe (`crates/kuh-output/src/decklink.rs` +
 // Ohne decklink-Feature sind die Live-Tests cfg-entfernt → Imports ungenutzt.
 #![cfg_attr(not(feature = "decklink"), allow(unused_imports, dead_code))]
 //! `decklink_native.rs`): Engine-Anbindung über die Capture-Senke (G6: kein

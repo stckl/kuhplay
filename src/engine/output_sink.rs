@@ -16,6 +16,6 @@ pub trait OutputSink {
 
 impl OutputSink for super::decklink::DecklinkSink {
     fn push(&mut self, frame: &VideoFrame) -> ShowResult<()> {
-        self.push_frame(frame)
+        Ok(self.push_frame(frame)?)
     }
 }

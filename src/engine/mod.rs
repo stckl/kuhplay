@@ -66,12 +66,13 @@ pub mod audio_backend;
 pub mod clock;
 pub mod command;
 pub mod compositor;
-pub mod decklink;
+// HTML-Renderer und DeckLink-Playout liegen in der gemeinsamen Crate kuh-output (auch von Bauchbinder genutzt)
+pub use kuh_output::decklink;
 #[cfg(target_os = "windows")]
-pub mod decklink_com;
-pub mod decklink_native;
+pub use kuh_output::decklink_com;
+pub use kuh_output::decklink_native;
 pub mod frame;
-pub mod frame_shm;
+pub use kuh_output::frame_shm;
 pub mod kuh_mask;
 pub mod media_engine;
 pub mod media_probe;
@@ -85,7 +86,7 @@ pub mod slide_fx;
 pub mod timecode_hw;
 pub mod video_backend;
 pub mod waveform;
-pub mod webview_backend;
+pub use kuh_output::webview_backend;
 
 pub use clock::{Clock, RealClock, VirtualClock};
 pub use command::{EngineCommand, PreloadItem};

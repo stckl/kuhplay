@@ -9,7 +9,7 @@
 //! befüllen (`GetBytes`) → `DisplayVideoFrameSync`.
 //!
 //! Frames kommen als RGBA vom Compositor und werden hier nach UYVY (8-Bit-YUV,
-//! '2vuy') konvertiert – siehe [`super::decklink::rgba_to_uyvy422`].
+//! '2vuy') konvertiert – siehe [`crate::decklink::rgba_to_uyvy422`].
 //!
 //! GUIDs aus dem Blackmagic DeckLink SDK (Win/include/DeckLinkAPI*.idl).
 
@@ -27,12 +27,12 @@ use windows::Win32::System::Com::{
 };
 use windows_core::{interface, IUnknown, IUnknown_Vtbl, Interface, BSTR, GUID, HRESULT};
 
-use crate::core::{ShowError, ShowResult};
-use crate::engine::decklink::{
+use crate::decklink::{
     bmd_display_mode, rgba_to_uyvy422_cs, scheduled_time_params, ColorSpace, DecklinkConfig,
     BMD_FORMAT_8BIT_YUV,
 };
-use crate::engine::frame::VideoFrame;
+use crate::error::{OutputError as ShowError, OutputResult as ShowResult};
+use crate::frame::VideoFrame;
 
 // --- COM-Interfaces -------------------------------------------------------
 // H1: Methode fuer Methode aus third_party/decklink-sdk-16.0/windows/include/

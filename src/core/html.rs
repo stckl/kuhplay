@@ -148,6 +148,17 @@ impl HtmlSourceKind {
     }
 }
 
+/// Für den HTML-Renderer (gemeinsame Crate kuh-output): gleiche Form, eigener Typ.
+impl From<&HtmlSource> for kuh_output::PageSource {
+    fn from(s: &HtmlSource) -> Self {
+        match s {
+            HtmlSource::File(p) => kuh_output::PageSource::File(p.clone()),
+            HtmlSource::Url(u) => kuh_output::PageSource::Url(u.clone()),
+            HtmlSource::Inline(h) => kuh_output::PageSource::Inline(h.clone()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1256,3 +1256,26 @@ mod placement_tests {
         assert!(back_old.placements.is_empty(), "fehlendes Feld → Default");
     }
 }
+
+#[cfg(test)]
+mod key_fill_route_tests {
+    use super::*;
+
+    #[test]
+    fn key_fill_routes_serde_and_validate() {
+        let a = uuid::Uuid::new_v4();
+        let b = uuid::Uuid::new_v4();
+        let kf = KeyFillRoutes { fill: a, key: b };
+        let json = serde_json::to_string(&kf).unwrap();
+        let back: KeyFillRoutes = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, kf);
+
+        // Stage: key_fill default None (alte Shows), validate bei fill==key → Fehler.
+        let stage = Stage::new("S", StageGeometry::new(100.0, 100.0));
+        assert!(stage.key_fill.is_none());
+        assert!(stage.validate().is_ok());
+        let mut stage = stage;
+        stage.key_fill = Some(KeyFillRoutes { fill: a, key: a });
+        assert!(stage.validate().is_err(), "fill == key ist ungültig");
+    }
+}

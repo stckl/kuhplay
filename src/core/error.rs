@@ -28,3 +28,12 @@ pub enum ShowError {
 
 /// Result-Alias für den Domain-Layer.
 pub type ShowResult<T> = Result<T, ShowError>;
+
+/// Fehler der gemeinsamen Ausgabe (kuh-output: Renderer, DeckLink) → Engine-Fehler.
+impl From<kuh_output::OutputError> for ShowError {
+    fn from(e: kuh_output::OutputError) -> Self {
+        match e {
+            kuh_output::OutputError::Engine(s) => ShowError::Engine(s),
+        }
+    }
+}

@@ -1,3 +1,6 @@
+[workspace]
+members = [".", "crates/kuh-output"]
+
 [package]
 build = "build.rs"
 name = "kuhplay"
@@ -80,16 +83,11 @@ image = "0.25.10"
 # Hardware-Displays (Screen-Zuordnung der Stages, „Stage → Screen“).
 display-info = "0.5"
 
-# HTML5-Renderer: CEF (Chromium Embedded Framework) mit Offscreen-Rendering
-# als eigener Subprocess (src/bin/kuhplay-cef.rs) – wie OBS/CasparCG. Einziger
-# Renderer; die Engine nutzt ihn, wenn das Binary auffindbar ist, sonst
-# virtueller Fallback – siehe src/engine/webview_backend.rs.
-cef = { version = "156", optional = true }
-# Base64 für Frame-Payloads der Renderer-IPC (bereits transitiv im Tree).
-base64 = "0.22"
-# Shared Memory für HTML5-Frames vom CEF-Renderer (kein Base64 über die Pipe,
-# siehe src/engine/webview_backend.rs).
-memmap2 = "0.9"
+# HTML5-Renderer (CEF offscreen, als eigener Subprocess wie OBS/CasparCG) und
+# DeckLink-Playout: GEMEINSAME CODEBASIS mit Bauchbinder in crates/kuh-output
+# (siehe crates/kuh-output/README.md). Die DeckLink-API ist immer an (Windows:
+# COM); die C++-Brücke für macOS/Linux schaltet das Feature `decklink` ein.
+kuh-output = { path = "crates/kuh-output", features = ["decklink"] }
 # Ortszeit inkl. Sommerzeit für Clock-Trigger (src/core/clock_trigger.rs).
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 
@@ -106,15 +104,15 @@ objc2-foundation-03 = { package = "objc2-foundation", version = "0.3", features 
 
 [features]
 default = ["cef"]
-# Native DeckLink-Ausgabe direkt über das Blackmagic SDK 16.0
-# (third_party/decklink-sdk-16.0, nur Include-Header eingecheckt). Ohne SDK
-# oder ohne Feature läuft der Build normal durch.
-decklink = []
+# Native DeckLink-Ausgabe auf macOS/Linux direkt über das Blackmagic SDK 16.0
+# (third_party/decklink-sdk-16.0, nur Include-Header eingecheckt; gebaut in
+# crates/kuh-output). Ohne SDK oder ohne Feature läuft der Build normal durch.
+decklink = ["kuh-output/decklink-sdk"]
 # „cef": baut den CEF-Subprocess (kuhplay-cef) für HTML5-Cues mit
 # Offscreen-Rendering wie OBS/CasparCG (docs/KONZEPT-html-templates.md §9).
 # Default an; ohne Feature (z. B. Cross-Check ohne CEF-Download) bleibt der
 # virtuelle Fallback in der Engine.
-cef = ["dep:cef"]
+cef = ["kuh-output/cef"]
 
 [[bin]]
 name = "kuhplay-cef"
@@ -127,16 +125,10 @@ name = "kuhplay-cef-bundle"
 path = "src/bin/kuhplay-cef-bundle.rs"
 required-features = ["cef"]
 
-# Windows: native DeckLink-COM-API (DeckLinkAPI64.dll, via regsvr32 registriert)
-# für Hardware-Ausgabe ohne ffmpeg-decklink-Muxer (siehe src/engine/decklink_com.rs).
-[target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com"] }
-windows-core = "0.62"
-
-[build-dependencies]
-cc = "1"
-
 [dev-dependencies]
+# Test-Doubles des HTML-Renderers (tests/webview.rs)
+base64 = "0.22"
+memmap2 = "0.9"
 minisign = "0.10"
 
 hound = "3.5.1"

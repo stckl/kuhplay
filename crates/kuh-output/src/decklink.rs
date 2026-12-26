@@ -7,8 +7,8 @@
 //! Compositor ──VideoFrame (RGBA)──▶ UYVY-Konvertierung ──▶ SDK 16.0 ──▶ SDI/HDMI
 //! ```
 
-use crate::core::ShowResult;
-use crate::engine::frame::VideoFrame;
+use crate::error::OutputResult as ShowResult;
+use crate::frame::VideoFrame;
 use crate::sync::LockExt;
 
 /// Konfiguration einer Decklink-Ausgabe.
@@ -289,7 +289,7 @@ pub struct DecklinkStats {
 /// Aktive DeckLink-Senke (G6: nur noch nativ über das SDK; Capture nur für Tests).
 pub enum DecklinkSink {
     /// Native Ausgabe direkt über das Blackmagic SDK (alle Plattformen, G3).
-    Native(crate::engine::decklink_native::NativeOutput),
+    Native(crate::decklink_native::NativeOutput),
     /// Nur Tests: zählt gepushte Frames, ohne Hardware.
     Capture(std::sync::Arc<std::sync::Mutex<u64>>),
 }
@@ -297,9 +297,9 @@ pub enum DecklinkSink {
 impl DecklinkSink {
     /// Startet die native Senke.
     pub fn start(config: &DecklinkConfig) -> ShowResult<Self> {
-        Ok(Self::Native(
-            crate::engine::decklink_native::NativeOutput::open(config)?,
-        ))
+        Ok(Self::Native(crate::decklink_native::NativeOutput::open(
+            config,
+        )?))
     }
 
     /// Test-Senke ohne Hardware: zählt Frames.
@@ -510,24 +510,6 @@ mod keyfill_tests {
         let key = alpha_to_luma(&frame);
         assert_eq!(&key.rgba[..4], &[0, 0, 0, 255], "Alpha 0 → schwarz");
         assert_eq!(&key.rgba[4..], &[255, 255, 255, 255], "Alpha 255 → weiß");
-    }
-
-    #[test]
-    fn key_fill_routes_serde_and_validate() {
-        let a = uuid::Uuid::new_v4();
-        let b = uuid::Uuid::new_v4();
-        let kf = crate::core::KeyFillRoutes { fill: a, key: b };
-        let json = serde_json::to_string(&kf).unwrap();
-        let back: crate::core::KeyFillRoutes = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, kf);
-
-        // Stage: key_fill default None (alte Shows), validate bei fill==key → Fehler.
-        let stage = crate::core::Stage::new("S", crate::core::StageGeometry::new(100.0, 100.0));
-        assert!(stage.key_fill.is_none());
-        assert!(stage.validate().is_ok());
-        let mut stage = stage;
-        stage.key_fill = Some(crate::core::KeyFillRoutes { fill: a, key: a });
-        assert!(stage.validate().is_err(), "fill == key ist ungültig");
     }
 }
 

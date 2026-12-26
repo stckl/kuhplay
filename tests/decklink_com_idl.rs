@@ -1,4 +1,4 @@
-//! H1: Vergleicht die COM-Traits in `src/engine/decklink_com.rs` automatisch
+//! H1: Vergleicht die COM-Traits in `crates/kuh-output/src/decklink_com.rs` automatisch
 //! gegen die IDL-Dateien des Blackmagic SDK 16.0 – IID und Methodenreihenfolge
 //! jedes Interfaces muessen exakt uebereinstimmen (sonst falsche vtable-Slots).
 //! Laeuft auf dem Host (macOS/Linux), die IDL-Dateien werden nur gelesen.
@@ -190,7 +190,7 @@ fn com_traits_match_sdk16_idl() {
         idl.insert(name, iface);
     }
 
-    let src_path = root.join("src/engine/decklink_com.rs");
+    let src_path = root.join("crates/kuh-output/src/decklink_com.rs");
     let src = std::fs::read_to_string(&src_path).unwrap();
     let traits = parse_rust_traits(&src);
     assert!(
