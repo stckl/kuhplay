@@ -155,6 +155,8 @@ struct KpDecklink {
     IDeckLinkOutput *output = nullptr;
     IDeckLinkMutableVideoFrame *frame = nullptr;
     IDeckLinkVideoBuffer *buffer = nullptr; // SDK 16.0: GetBytes liegt am VideoBuffer, nicht am Frame
+    IDeckLinkKeyer *keyer = nullptr;        // Keyer der Karte (nur mit Alphakanal)
+    BMDPixelFormat format = bmdFormat8BitYUV;
     int width = 0, height = 0, rowBytes = 0;
     BMDDisplayMode mode = 0;
     long frames_pushed = 0;
@@ -222,7 +224,46 @@ private:
 
 extern "C" void kp_dl_close(void *handle);
 
+// Kann das Gerät mit dem eigenen Keyer ausgeben? ext/int = 1, wenn ja. Rückgabe 0 = Gerät gefunden.
+extern "C" int kp_dl_device_keying(const char *name_substr, int *ext, int *intl) {
+    if (ext) *ext = 0;
+    if (intl) *intl = 0;
+    IDeckLinkIterator *it = make_iterator();
+    if (!it)
+        return -1;
+    std::string want = name_substr ? name_substr : "";
+    IDeckLink *dev = nullptr;
+    int rc = -2;
+    while (it->Next(&dev) == S_OK && dev) {
+        std::string dn = device_display_name(dev);
+        if (want.empty() || want == "auto" || dn.find(want) != std::string::npos) {
+            IDeckLinkProfileAttributes *attr = nullptr;
+            if (dev->QueryInterface(IID_IDeckLinkProfileAttributes, (void **)&attr) == S_OK && attr) {
+                bool v = false;
+                if (attr->GetFlag(BMDDeckLinkSupportsExternalKeying, &v) == S_OK && ext) *ext = v ? 1 : 0;
+                v = false;
+                if (attr->GetFlag(BMDDeckLinkSupportsInternalKeying, &v) == S_OK && intl) *intl = v ? 1 : 0;
+                attr->Release();
+            }
+            dev->Release();
+            rc = 0;
+            break;
+        }
+        dev->Release();
+        dev = nullptr;
+    }
+    it->Release();
+    return rc;
+}
+
+extern "C" void *kp_dl_open_keyed(const char *name_substr, uint32_t mode, int width, int height, int keying);
+
 extern "C" void *kp_dl_open(const char *name_substr, uint32_t mode, int width, int height) {
+    return kp_dl_open_keyed(name_substr, mode, width, height, 0);
+}
+
+// keying: 0 = ohne (YUV), 1 = externer Keyer (Fill und Key auf zwei Buchsen), 2 = interner Keyer
+extern "C" void *kp_dl_open_keyed(const char *name_substr, uint32_t mode, int width, int height, int keying) {
     g_last_error[0] = 0;
     if (!mode) {
         set_err("unsupported video mode (use 1280x720, 1920x1080 or 3840x2160 with 23.98-60 fps)");
@@ -257,10 +298,11 @@ extern "C" void *kp_dl_open(const char *name_substr, uint32_t mode, int width, i
         set_err("device not found");
         return nullptr;
     }
+    h->format = keying ? bmdFormat8BitBGRA : bmdFormat8BitYUV;
     // Modus prüfen (neue Signatur mit Connection/ConversionMode).
     BMDDisplayMode actual = 0;
     bool supported = false;
-    h->output->DoesSupportVideoMode(bmdVideoConnectionUnspecified, mode, bmdFormat8BitYUV,
+    h->output->DoesSupportVideoMode(bmdVideoConnectionUnspecified, mode, h->format,
                                     bmdNoVideoOutputConversion, bmdSupportedVideoModeDefault,
                                     &actual, &supported);
     if (!supported) {
@@ -273,9 +315,22 @@ extern "C" void *kp_dl_open(const char *name_substr, uint32_t mode, int width, i
         kp_dl_close(h);
         return nullptr;
     }
+    if (keying) {
+        if (h->device->QueryInterface(IID_IDeckLinkKeyer, (void **)&h->keyer) != S_OK || !h->keyer) {
+            set_err("this card has no keyer");
+            kp_dl_close(h);
+            return nullptr;
+        }
+        if (h->keyer->Enable(keying == 1) != S_OK) {
+            set_err(keying == 1 ? "external keying not supported by this card" : "internal keying not supported by this card");
+            kp_dl_close(h);
+            return nullptr;
+        }
+        h->keyer->SetLevel(255);
+    }
     h->width = width;
     h->height = height;
-    h->rowBytes = width * 2;
+    h->rowBytes = width * (keying ? 4 : 2);
     h->mode = mode;
     // Zeitskala für Scheduled Playback (G4): timeScale = fps_num, frame_dur = fps_den.
     // 25 fps → timeScale 25000, dur 1000; 29,97 → 30000/1001.
@@ -298,7 +353,7 @@ extern "C" void *kp_dl_open(const char *name_substr, uint32_t mode, int width, i
     h->frame_dur = fps_den;
     h->next_time = 0;
     h->callback = new KpCallback(h);
-    if (h->output->CreateVideoFrame(width, height, h->rowBytes, bmdFormat8BitYUV, bmdFrameFlagDefault,
+    if (h->output->CreateVideoFrame(width, height, h->rowBytes, h->format, bmdFrameFlagDefault,
                                     &h->frame) != S_OK ||
         !h->frame) {
         set_err("CreateVideoFrame failed");
@@ -371,7 +426,7 @@ extern "C" int kp_dl_start_scheduled(void *handle) {
     for (int i = 0; i < KP_POOL_FRAMES; i++) {
         IDeckLinkMutableVideoFrame *frame = nullptr;
         IDeckLinkVideoBuffer *buffer = nullptr;
-        if (h->output->CreateVideoFrame(h->width, h->height, h->rowBytes, bmdFormat8BitYUV,
+        if (h->output->CreateVideoFrame(h->width, h->height, h->rowBytes, h->format,
                                         bmdFrameFlagDefault, &frame) != S_OK || !frame)
             return -4;
         if (frame->QueryInterface(IID_IDeckLinkVideoBuffer, (void **)&buffer) != S_OK || !buffer) {
@@ -498,6 +553,10 @@ extern "C" void kp_dl_close(void *handle) {
     auto *h = (KpDecklink *)handle;
     if (!h)
         return;
+    if (h->keyer) {
+        h->keyer->Disable();
+        h->keyer->Release();
+    }
     if (h->output) {
         if (h->started)
             h->output->StopScheduledPlayback(0, nullptr, h->time_scale);
@@ -505,6 +564,7 @@ extern "C" void kp_dl_close(void *handle) {
         h->output->DisableVideoOutput();
         h->output->Release();
     }
+
     if (h->callback)
         h->callback->Release();
     for (auto *buffer : h->pool_buffers)

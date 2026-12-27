@@ -11,6 +11,44 @@ use crate::error::OutputResult as ShowResult;
 use crate::frame::VideoFrame;
 use crate::sync::LockExt;
 
+/// Keyer der Karte: ohne (YUV, kein Alpha), extern (die Karte gibt Fill und Key selbst auf zwei Buchsen aus)
+/// oder intern (die Karte legt die Grafik über ihr Eingangssignal). Mit Keyer geht das Bild als BGRA mit
+/// Alphakanal zur Karte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Keying {
+    #[default]
+    None,
+    External,
+    Internal,
+}
+
+impl Keying {
+    /// Kennzahl für die Plattform-Schicht (0 = ohne, 1 = extern, 2 = intern)
+    pub fn code(self) -> u8 {
+        match self {
+            Keying::None => 0,
+            Keying::External => 1,
+            Keying::Internal => 2,
+        }
+    }
+}
+
+/// bmdFormat8BitBGRA ('BGRA') – Pixelformat mit Alphakanal für den Keyer.
+pub const BMD_FORMAT_8BIT_BGRA: u32 = 0x4247_5241;
+
+/// RGBA (straight alpha) → BGRA mit vorverrechnetem Alpha, wie es der Keyer der Karte erwartet.
+pub fn rgba_to_bgra_premultiplied(src: &VideoFrame, dst: &mut Vec<u8>) {
+    dst.resize(src.rgba.len(), 0);
+    for (d, s) in dst.chunks_exact_mut(4).zip(src.rgba.chunks_exact(4)) {
+        let a = s[3] as u32;
+        let pm = |c: u8| ((c as u32 * a + 127) / 255) as u8;
+        d[0] = pm(s[2]);
+        d[1] = pm(s[1]);
+        d[2] = pm(s[0]);
+        d[3] = s[3];
+    }
+}
+
 /// Konfiguration einer Decklink-Ausgabe.
 #[derive(Debug, Clone)]
 pub struct DecklinkConfig {
@@ -302,6 +340,13 @@ impl DecklinkSink {
         )?))
     }
 
+    /// Startet die native Senke mit dem Keyer der Karte (Bild mit Alphakanal).
+    pub fn start_keyed(config: &DecklinkConfig, keying: Keying) -> ShowResult<Self> {
+        Ok(Self::Native(crate::decklink_native::NativeOutput::open_keyed(
+            config, keying,
+        )?))
+    }
+
     /// Test-Senke ohne Hardware: zählt Frames.
     pub fn capture() -> (Self, std::sync::Arc<std::sync::Mutex<u64>>) {
         let counter = std::sync::Arc::new(std::sync::Mutex::new(0u64));
@@ -382,6 +427,15 @@ impl DecklinkSink {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bgra_vorverrechnet() {
+        let f = VideoFrame::new(2, 1, vec![255, 128, 0, 255, 200, 100, 50, 128]);
+        let mut out = Vec::new();
+        rgba_to_bgra_premultiplied(&f, &mut out);
+        assert_eq!(&out[0..4], &[0, 128, 255, 255]);
+        assert_eq!(&out[4..8], &[25, 50, 100, 128]);
+    }
 
     #[test]
     fn default_config_ist_1080p25() {

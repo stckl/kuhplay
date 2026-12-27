@@ -39,6 +39,14 @@ pub fn devices_with_hint() -> (bool, Vec<String>, Option<String>) {
     (true, devices, hint)
 }
 
+/// Kann das Gerät (Name-Substring) mit dem eigenen Keyer ausgeben? (extern, intern)
+pub fn device_keying(device: &str) -> (bool, bool) {
+    if !available() {
+        return (false, false);
+    }
+    platform::device_keying(device)
+}
+
 /// U3: Treiberversion (Desktop Video) der Plattform-SDK, falls ermittelbar.
 pub fn driver_version() -> Option<String> {
     platform::driver_version()
@@ -61,6 +69,8 @@ pub struct NativeOutput {
     width: u32,
     height: u32,
     uyvy: Vec<u8>,
+    /// Keyer der Karte; mit Keyer geht das Bild als BGRA mit Alphakanal hinaus
+    keying: crate::decklink::Keying,
     device_name: String,
     frames_pushed: u64,
 }
@@ -69,6 +79,12 @@ impl NativeOutput {
     /// Öffnet das Gerät (Name-Substring; leer/„auto“ = erstes mit Output) im
     /// gewünschten Modus. Liefert klare Fehlermeldungen (G5).
     pub fn open(config: &DecklinkConfig) -> ShowResult<Self> {
+        Self::open_keyed(config, crate::decklink::Keying::None)
+    }
+
+    /// Öffnet das Gerät mit dem Keyer der Karte (extern: Fill und Key auf zwei Buchsen, intern: über das
+    /// Eingangssignal). Kann die Karte das nicht, kommt eine klare Fehlermeldung.
+    pub fn open_keyed(config: &DecklinkConfig, keying: crate::decklink::Keying) -> ShowResult<Self> {
         if !available() {
             return Err(ShowError::Engine(
                 "DeckLink driver not found. Install Blackmagic Desktop Video (16.0 or newer)."
@@ -82,12 +98,13 @@ impl NativeOutput {
             ))
         })?;
         let (inner, device_name) =
-            platform::open(&config.device, mode, config.width, config.height)?;
+            platform::open(&config.device, mode, config.width, config.height, keying.code())?;
         Ok(Self {
             inner,
             width: config.width,
             height: config.height,
-            uyvy: vec![0u8; (config.width * config.height * 2) as usize],
+            uyvy: vec![0u8; (config.width * config.height * if keying == crate::decklink::Keying::None { 2 } else { 4 }) as usize],
+            keying,
             device_name,
             frames_pushed: 0,
         })
@@ -111,8 +128,12 @@ impl NativeOutput {
                 frame.width, frame.height, self.width, self.height
             )));
         }
-        let cs = ColorSpace::from_height(self.height);
-        rgba_to_uyvy422_cs(frame, &mut self.uyvy, cs);
+        if self.keying == crate::decklink::Keying::None {
+            let cs = ColorSpace::from_height(self.height);
+            rgba_to_uyvy422_cs(frame, &mut self.uyvy, cs);
+        } else {
+            crate::decklink::rgba_to_bgra_premultiplied(frame, &mut self.uyvy);
+        }
         platform::push(&mut self.inner, &self.uyvy)?;
         self.frames_pushed += 1;
         Ok(())
@@ -170,14 +191,14 @@ mod platform {
         com_list().unwrap_or_default()
     }
 
-    pub fn open(device: &str, _mode: u32, width: u32, height: u32) -> ShowResult<(Output, String)> {
+    pub fn open(device: &str, _mode: u32, width: u32, height: u32, keying: u8) -> ShowResult<(Output, String)> {
         let config = DecklinkConfig {
             device: device.to_string(),
             width,
             height,
             fps: 25,
         };
-        let com = ComDeckLinkOutput::start(&config)?;
+        let com = ComDeckLinkOutput::start_keyed(&config, keying)?;
         let name = com.device_name().to_string();
         Ok((Output { com }, name))
     }
@@ -200,6 +221,10 @@ mod platform {
         out.com.push_uyvy(uyvy)
     }
 
+    pub fn device_keying(device: &str) -> (bool, bool) {
+        crate::decklink_com::device_keying(device)
+    }
+
     pub fn start_scheduled(out: &mut Output) -> ShowResult<()> {
         out.com.start_scheduled()
     }
@@ -220,7 +245,8 @@ mod platform {
         fn kp_dl_device_name(index: i32, out: *mut c_char, outlen: i32) -> i32;
         fn kp_dl_last_error(out: *mut c_char, outlen: i32) -> i32;
         fn kp_dl_driver_version() -> *const c_char;
-        fn kp_dl_open(name: *const c_char, mode: u32, width: i32, height: i32) -> *mut c_void;
+        fn kp_dl_open_keyed(name: *const c_char, mode: u32, width: i32, height: i32, keying: i32) -> *mut c_void;
+        fn kp_dl_device_keying(name: *const c_char, ext: *mut i32, int: *mut i32) -> i32;
 
         fn kp_dl_mode_count(h: *mut c_void) -> i32;
         fn kp_dl_mode(
@@ -298,9 +324,16 @@ mod platform {
         out
     }
 
-    pub fn open(device: &str, mode: u32, width: u32, height: u32) -> ShowResult<(Output, String)> {
+    pub fn device_keying(device: &str) -> (bool, bool) {
         let name = CString::new(device).unwrap_or_default();
-        let handle = unsafe { kp_dl_open(name.as_ptr(), mode, width as i32, height as i32) };
+        let (mut ext, mut int) = (0i32, 0i32);
+        unsafe { kp_dl_device_keying(name.as_ptr(), &mut ext, &mut int) };
+        (ext != 0, int != 0)
+    }
+
+    pub fn open(device: &str, mode: u32, width: u32, height: u32, keying: u8) -> ShowResult<(Output, String)> {
+        let name = CString::new(device).unwrap_or_default();
+        let handle = unsafe { kp_dl_open_keyed(name.as_ptr(), mode, width as i32, height as i32, keying as i32) };
         if handle.is_null() {
             return Err(ShowError::Engine(format!(
                 "DeckLink open failed: {}",
@@ -401,11 +434,16 @@ mod platform {
         Vec::new()
     }
 
+    pub fn device_keying(_device: &str) -> (bool, bool) {
+        (false, false)
+    }
+
     pub fn open(
         _device: &str,
         _mode: u32,
         _width: u32,
         _height: u32,
+        _keying: u8,
     ) -> ShowResult<(Output, String)> {
         Err(ShowError::Engine(
             "native DeckLink build missing (compile with --features decklink-sdk)".into(),

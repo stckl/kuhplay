@@ -29,7 +29,7 @@ use windows_core::{interface, IUnknown, IUnknown_Vtbl, Interface, BSTR, GUID, HR
 
 use crate::decklink::{
     bmd_display_mode, rgba_to_uyvy422_cs, scheduled_time_params, ColorSpace, DecklinkConfig,
-    BMD_FORMAT_8BIT_YUV,
+    BMD_FORMAT_8BIT_BGRA, BMD_FORMAT_8BIT_YUV,
 };
 use crate::error::{OutputError as ShowError, OutputResult as ShowResult};
 use crate::frame::VideoFrame;
@@ -98,6 +98,30 @@ unsafe trait IDeckLinkVideoOutputCallback: IUnknown {
     fn ScheduledFrameCompleted(&self, completedframe: *mut c_void, result: u32) -> HRESULT;
     fn ScheduledPlaybackHasStopped(&self) -> HRESULT;
 }
+
+/// IDeckLinkProfileAttributes (DeckLinkAPI.idl, SDK 16.0) – Fähigkeiten des Geräts (z. B. Keyer).
+#[interface("F47551D7-AD22-47AF-BCFD-6BE88AA879D9")]
+unsafe trait IDeckLinkProfileAttributes: IUnknown {
+    fn GetFlag(&self, cfgid: u32, value: *mut i32) -> HRESULT;
+    fn GetInt(&self, cfgid: u32, value: *mut i64) -> HRESULT;
+    fn GetFloat(&self, cfgid: u32, value: *mut f64) -> HRESULT;
+    fn GetString(&self, cfgid: u32, value: *mut BSTR) -> HRESULT;
+    fn GetStringWithParam(&self, cfgid: u32, param: u64, value: *mut BSTR) -> HRESULT;
+}
+
+/// IDeckLinkKeyer (DeckLinkAPI.idl, SDK 16.0) – Keyer der Karte (extern: Fill und Key auf zwei Buchsen).
+#[interface("89AFCAF5-65F8-421E-98F7-96FE5F5BFBA3")]
+unsafe trait IDeckLinkKeyer: IUnknown {
+    fn Enable(&self, isexternal: i32) -> HRESULT;
+    fn SetLevel(&self, level: u8) -> HRESULT;
+    fn RampUp(&self, numberofframes: u32) -> HRESULT;
+    fn RampDown(&self, numberofframes: u32) -> HRESULT;
+    fn Disable(&self) -> HRESULT;
+}
+
+/// BMDDeckLinkSupportsInternalKeying ('keyi') / ExternalKeying ('keye')
+const BMD_SUPPORTS_INTERNAL_KEYING: u32 = 0x6B65_7969;
+const BMD_SUPPORTS_EXTERNAL_KEYING: u32 = 0x6B65_7965;
 
 /// IDeckLinkAPIInformation (DeckLinkAPI.idl, SDK 16.0) – Treiberversion u. a.
 #[interface("7BEA3C68-730D-4322-AF34-8A7152B532A4")]
@@ -300,6 +324,36 @@ fn create_iterator() -> ShowResult<IDeckLinkIterator> {
     }
 }
 
+/// Kann das Gerät (Name-Substring) mit dem eigenen Keyer ausgeben? (extern, intern)
+pub fn device_keying(device: &str) -> (bool, bool) {
+    let Ok(it) = create_iterator() else {
+        return (false, false);
+    };
+    let want = device.trim().to_lowercase();
+    loop {
+        let mut dev: Option<IDeckLink> = None;
+        if unsafe { it.Next(&mut dev) } != HRESULT(0) {
+            return (false, false);
+        }
+        let Some(dev) = dev else {
+            return (false, false);
+        };
+        let mut name: BSTR = BSTR::default();
+        let _ = unsafe { dev.GetDisplayName(&mut name) };
+        if want.is_empty() || want == "auto" || name.to_string().to_lowercase().contains(&want) {
+            let Ok(attr) = dev.cast::<IDeckLinkProfileAttributes>() else {
+                return (false, false);
+            };
+            let (mut ext, mut int) = (0i32, 0i32);
+            unsafe {
+                let _ = attr.GetFlag(BMD_SUPPORTS_EXTERNAL_KEYING, &mut ext);
+                let _ = attr.GetFlag(BMD_SUPPORTS_INTERNAL_KEYING, &mut int);
+            }
+            return (ext != 0, int != 0);
+        }
+    }
+}
+
 /// Listet die Display-Namen aller DeckLink-Geräte (für Logs/Device-Auswahl).
 pub fn list_devices() -> ShowResult<Vec<String>> {
     let it = create_iterator()?;
@@ -374,6 +428,10 @@ impl IDeckLinkVideoOutputCallback_Impl for ScheduledCallback_Impl {
 
 pub struct ComDeckLinkOutput {
     output: IDeckLinkOutput,
+    /// Keyer der Karte, wenn mit Alphakanal ausgegeben wird
+    keyer: Option<IDeckLinkKeyer>,
+    /// BMD_FORMAT_8BIT_YUV oder (mit Keyer) BMD_FORMAT_8BIT_BGRA
+    format: u32,
     frame: IDeckLinkMutableVideoFrame,
     buffer: IDeckLinkVideoBuffer,
     sched: Option<std::sync::Arc<std::sync::Mutex<ScheduledState>>>,
@@ -430,6 +488,12 @@ impl ComDeckLinkOutput {
     /// Öffnet das Gerät (Name-Substring, case-insensitive; leer/„auto" = erstes
     /// Gerät mit Output) und aktiviert das Display-Mode.
     pub fn start(config: &DecklinkConfig) -> ShowResult<Self> {
+        Self::start_keyed(config, 0)
+    }
+
+    /// Wie [`start`](Self::start), mit Keyer der Karte: 0 = ohne (YUV), 1 = extern (Fill und Key auf zwei
+    /// Buchsen), 2 = intern (über das Eingangssignal). Mit Keyer gehen BGRA-Bilder mit Alphakanal hinaus.
+    pub fn start_keyed(config: &DecklinkConfig, keying: u8) -> ShowResult<Self> {
         let mode = bmd_display_mode(config.width, config.height, config.fps).ok_or_else(|| {
             ShowError::Engine(format!(
                 "decklink COM: kein BMD-DisplayMode für {}x{}@{}",
@@ -475,19 +539,32 @@ impl ComDeckLinkOutput {
             .cast()
             .map_err(|e| ShowError::Engine(format!("decklink COM: kein IDeckLinkOutput: {e}")))?;
 
+        let format = if keying == 0 { BMD_FORMAT_8BIT_YUV } else { BMD_FORMAT_8BIT_BGRA };
         unsafe {
             output
                 .EnableVideoOutput(mode, 0)
                 .ok()
                 .map_err(|e| ShowError::Engine(format!("EnableVideoOutput fehlgeschlagen: {e}")))?;
-            let row_bytes = config.width as i32 * 2;
+            let keyer = if keying == 0 {
+                None
+            } else {
+                let keyer: IDeckLinkKeyer = dev
+                    .cast()
+                    .map_err(|_| ShowError::Engine("diese Karte hat keinen Keyer".into()))?;
+                keyer.Enable(i32::from(keying == 1)).ok().map_err(|_| {
+                    ShowError::Engine(if keying == 1 { "externer Keyer wird von dieser Karte nicht unterstützt".into() } else { "interner Keyer wird von dieser Karte nicht unterstützt".into() })
+                })?;
+                let _ = keyer.SetLevel(255);
+                Some(keyer)
+            };
+            let row_bytes = config.width as i32 * if keying == 0 { 2 } else { 4 };
             let mut frame: Option<IDeckLinkMutableVideoFrame> = None;
             output
                 .CreateVideoFrame(
                     config.width as i32,
                     config.height as i32,
                     row_bytes,
-                    BMD_FORMAT_8BIT_YUV,
+                    format,
                     0,
                     &mut frame,
                 )
@@ -500,6 +577,8 @@ impl ComDeckLinkOutput {
                 .map_err(|e| ShowError::Engine(format!("QI IDeckLinkVideoBuffer: {e}")))?;
             Ok(Self {
                 output,
+                keyer,
+                format,
                 frame,
                 buffer,
                 sched: None,
@@ -530,8 +609,12 @@ impl ComDeckLinkOutput {
             )));
         }
         // Review G1: Farbraum aus der Auflösung (HD/UHD → BT.709, SD → BT.601).
-        let cs = ColorSpace::from_height(self.height);
-        rgba_to_uyvy422_cs(frame, &mut self.uyvy, cs);
+        if self.format == BMD_FORMAT_8BIT_YUV {
+            let cs = ColorSpace::from_height(self.height);
+            rgba_to_uyvy422_cs(frame, &mut self.uyvy, cs);
+        } else {
+            crate::decklink::rgba_to_bgra_premultiplied(frame, &mut self.uyvy);
+        }
         let uyvy = std::mem::take(&mut self.uyvy);
         let r = self.push_uyvy(&uyvy);
         self.uyvy = uyvy;
@@ -665,8 +748,8 @@ impl ComDeckLinkOutput {
                     .CreateVideoFrame(
                         self.width as i32,
                         self.height as i32,
-                        self.width as i32 * 2,
-                        BMD_FORMAT_8BIT_YUV,
+                        self.width as i32 * if self.format == BMD_FORMAT_8BIT_YUV { 2 } else { 4 },
+                        self.format,
                         0,
                         &mut frame,
                     )
@@ -763,6 +846,9 @@ impl Drop for ComDeckLinkOutput {
                         .SetScheduledFrameCompletionCallback(std::ptr::null_mut());
                 }
                 let _ = self.output.DisableVideoOutput();
+                if let Some(keyer) = &self.keyer {
+                    let _ = keyer.Disable();
+                }
             }
             self.active = false;
         }
