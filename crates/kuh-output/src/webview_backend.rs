@@ -11,6 +11,8 @@
 //! * `{"push_json": <payload>}` – JSON an `window.onShowControlData` pushen
 //! * `{"snapshot": {"width": W, "height": H}}` – Frame-Snapshot anfordern
 //!   (W×H = Wunschgröße, das WebView antwortet mit der tatsächlichen Größe)
+//! * `{"begin_frame": true}` – ein Bild zeichnen (nur mit
+//!   [`RenderTiming::external_begin_frame`], siehe [`WebviewInstance::begin_frame`])
 //! * `{"close": true}` – Fenster schließen
 //!
 //! WebView → App (stdout):
@@ -32,6 +34,34 @@ use crossbeam_channel::Receiver;
 use uuid::Uuid;
 
 use crate::page::PageSource;
+
+/// Befehlszeilen-Optionen des Subprocess für den Takt (siehe [`RenderTiming`])
+pub const ARG_FRAME_RATE: &str = "--kuh-frame-rate=";
+pub const ARG_EXTERNAL_BEGIN_FRAME: &str = "--kuh-external-begin-frame";
+
+/// Takt, in dem der Renderer zeichnet. Standard: eigene Uhr mit 60 fps.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RenderTiming {
+    /// eigene Bildrate (1–240) statt 60, z. B. 50 für eine 50p-Ausgabe
+    pub frame_rate: Option<u32>,
+    /// keine eigene Uhr: ein Bild je [`WebviewInstance::begin_frame`] – die Ausgabe gibt den Takt vor.
+    /// `frame_rate` bleibt die Obergrenze: Chromium verwirft einen Anstoß, solange das vorige Bild noch
+    /// in Arbeit ist – ein zweiter Anstoß nach einem halben Bildabstand fängt das auf, ohne ein Bild zu viel.
+    pub external_begin_frame: bool,
+}
+
+impl RenderTiming {
+    fn args(&self) -> Vec<String> {
+        let mut a = Vec::new();
+        if let Some(r) = self.frame_rate {
+            a.push(format!("{ARG_FRAME_RATE}{r}"));
+        }
+        if self.external_begin_frame {
+            a.push(ARG_EXTERNAL_BEGIN_FRAME.to_string());
+        }
+        a
+    }
+}
 
 /// Events vom WebView-Subprocess.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,8 +112,19 @@ impl WebviewInstance {
         cue_id: Uuid,
         source: impl Into<PageSource>,
     ) -> std::io::Result<Self> {
+        Self::spawn_with(binary, cue_id, source, RenderTiming::default())
+    }
+
+    /// Wie [`WebviewInstance::spawn`], mit eigenem Takt (Bildrate oder Takt von außen).
+    pub fn spawn_with(
+        binary: &Path,
+        cue_id: Uuid,
+        source: impl Into<PageSource>,
+        timing: RenderTiming,
+    ) -> std::io::Result<Self> {
         let source: PageSource = source.into();
         let mut child = Command::new(binary)
+            .args(timing.args())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -174,6 +215,12 @@ impl WebviewInstance {
     /// Größe des WebViews) asynchron über [`WebviewInstance::poll_event`].
     pub fn request_snapshot(&mut self, width: u32, height: u32) -> std::io::Result<()> {
         self.send_json(&serde_json::json!({ "snapshot": { "width": width, "height": height } }))
+    }
+
+    /// Ein Bild zeichnen lassen (nur mit [`RenderTiming::external_begin_frame`]). Hat sich nichts
+    /// geändert, kommt kein neues Bild – das bisherige gilt weiter.
+    pub fn begin_frame(&mut self) -> std::io::Result<()> {
+        self.send_json(&serde_json::json!({ "begin_frame": true }))
     }
 
     /// Non-blocking Poll der Events vom Subprocess. Ist der Subprocess
@@ -338,6 +385,13 @@ mod tests {
         assert!(candidates.contains(&PathBuf::from(
             "/x/MacOS/../Helpers/kuhplay-cef.app/Contents/MacOS/kuhplay-cef"
         )));
+    }
+
+    #[test]
+    fn render_timing_args() {
+        assert!(RenderTiming::default().args().is_empty());
+        let t = RenderTiming { frame_rate: Some(50), external_begin_frame: true };
+        assert_eq!(t.args(), vec!["--kuh-frame-rate=50".to_string(), "--kuh-external-begin-frame".to_string()]);
     }
 
     #[test]

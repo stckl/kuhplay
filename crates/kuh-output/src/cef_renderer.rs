@@ -5,7 +5,8 @@
 //! JSON-lines-IPC über stdio (src/engine/webview_backend.rs):
 //! App → Subprocess: `{"shm": {"path": …}}`, `{"load": <PageSource>}`,
 //! `{"eval": "<js>"}`, `{"push_json": <payload>}`,
-//! `{"snapshot": {"width": W, "height": H}}` (Zielgröße), `{"close": true}`;
+//! `{"snapshot": {"width": W, "height": H}}` (Zielgröße), `{"begin_frame": true}`
+//! (ein Bild zeichnen, nur mit `--kuh-external-begin-frame`), `{"close": true}`;
 //! Subprocess → App: `{"loaded":true}`, `{"js_executed":true}`,
 //! `{"json_received":true}`, `{"done":true}`, `{"error":"…"}` und pro Bild
 //! `{"frame_shm":{…}}` – die Pixel selbst liegen im Shared Memory
@@ -21,6 +22,13 @@
 //! Offscreen-Rendering: `OnPaint` liefert BGRA (premultiplied) mit
 //! `windowless_frame_rate` (60 fps) auf transparentem Hintergrund – hier
 //! nach RGBA (straight alpha für Key/Fill) konvertiert.
+//!
+//! Takt (Startoptionen, siehe [`crate::webview_backend::RenderTiming`]):
+//! * `--kuh-frame-rate=N` – eigene Bildrate statt 60 (z. B. 50 für 50p).
+//! * `--kuh-external-begin-frame` – keine eigene Uhr: Chromium zeichnet genau
+//!   ein Bild je `{"begin_frame": true}`. So bestimmt die Ausgabe (Monitor-
+//!   VSync, Takt der DeckLink-Karte) den Takt der Seite – keine Drift, kein
+//!   Zittern zwischen zwei Uhren.
 
 use crate::sync::LockExt;
 use std::io::{BufRead, Write};
@@ -394,6 +402,19 @@ fn framework_path(helper: bool) -> Option<std::path::PathBuf> {
     path.exists().then_some(path)
 }
 
+/// Taktoptionen aus der Befehlszeile (`--kuh-frame-rate=N`, `--kuh-external-begin-frame`)
+fn timing_from_args(args: impl Iterator<Item = String>) -> crate::webview_backend::RenderTiming {
+    let mut t = crate::webview_backend::RenderTiming::default();
+    for a in args {
+        if a == crate::webview_backend::ARG_EXTERNAL_BEGIN_FRAME {
+            t.external_begin_frame = true;
+        } else if let Some(v) = a.strip_prefix(crate::webview_backend::ARG_FRAME_RATE) {
+            t.frame_rate = v.parse::<u32>().ok().filter(|r| (1..=240).contains(r));
+        }
+    }
+    t
+}
+
 pub fn main() {
     // Unterprozesse (Renderer/GPU/Utility) starten mit --type=… und zweigen
     // unten in execute_process ab.
@@ -509,9 +530,15 @@ pub fn main() {
     // Pointer, Linux Ganzzahl, Windows HWND) – „null" ist überall gültig.
     // SAFETY: alle drei Varianten sind Werte ohne Invarianten, null = keins.
     let no_parent: cef::sys::cef_window_handle_t = unsafe { std::mem::zeroed() };
-    let window_info = WindowInfo::default().set_as_windowless(no_parent);
+    let timing = timing_from_args(std::env::args());
+    let mut window_info = WindowInfo::default().set_as_windowless(no_parent);
+    if timing.external_begin_frame {
+        window_info.external_begin_frame_enabled = 1;
+    }
     let browser_settings = BrowserSettings {
-        windowless_frame_rate: 60, // flüssige Animationen wie OBS
+        // flüssige Animationen wie OBS (60), oder die Bildrate der Ausgabe. Gilt auch mit Takt von außen
+        // als Obergrenze: ein zweiter Anstoß im selben Bildabstand zeichnet dann kein zusätzliches Bild.
+        windowless_frame_rate: timing.frame_rate.unwrap_or(60) as i32,
         // Voll transparent: Seiten ohne eigenen Hintergrund liegen mit Alpha
         // über Video/Bildern bzw. auf dem Key-Ausgang (siehe TRANSPARENT).
         background_color: TRANSPARENT,
@@ -561,6 +588,13 @@ pub fn main() {
             Ok(cmd) => {
                 if cmd.get("close").and_then(|v| v.as_bool()) == Some(true) {
                     running = false;
+                } else if cmd.get("begin_frame").and_then(|v| v.as_bool()) == Some(true) {
+                    // ein Bild im Takt der Ausgabe (ohne die Option ignoriert Chromium das)
+                    if timing.external_begin_frame {
+                        if let Some(host) = browser.host() {
+                            host.send_external_begin_frame();
+                        }
+                    }
                 } else if let Some(path) = cmd
                     .get("shm")
                     .and_then(|v| v.get("path"))
