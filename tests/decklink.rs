@@ -176,6 +176,7 @@ fn live_native_output_test_pattern() {
         width: 1920,
         height: 1080,
         fps: 25,
+        psf: false,
     };
     let mut out = NativeOutput::open(&config).expect("open");
     println!("geöffnet: {}", out.device_name());
@@ -234,6 +235,7 @@ fn live_com_output_test_pattern() {
         width: 1920,
         height: 1080,
         fps: 25,
+        psf: false,
     };
     let mut out = NativeOutput::open(&config).expect("open");
     out.start_scheduled().expect("start_scheduled");
@@ -382,6 +384,7 @@ fn live_native_soak_color_bars() {
         width: 1920,
         height: 1080,
         fps,
+        psf: false,
     };
     let mut out = NativeOutput::open(&config).expect("open");
     out.start_scheduled().expect("scheduled");
@@ -442,6 +445,7 @@ fn live_native_modes_2997_50() {
             width: 1920,
             height: 1080,
             fps,
+            psf: false,
         };
         let mut out = match NativeOutput::open(&config) {
             Ok(o) => o,

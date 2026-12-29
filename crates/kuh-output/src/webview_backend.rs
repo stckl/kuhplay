@@ -390,8 +390,17 @@ mod tests {
     #[test]
     fn render_timing_args() {
         assert!(RenderTiming::default().args().is_empty());
-        let t = RenderTiming { frame_rate: Some(50), external_begin_frame: true };
-        assert_eq!(t.args(), vec!["--kuh-frame-rate=50".to_string(), "--kuh-external-begin-frame".to_string()]);
+        let t = RenderTiming {
+            frame_rate: Some(50),
+            external_begin_frame: true,
+        };
+        assert_eq!(
+            t.args(),
+            vec![
+                "--kuh-frame-rate=50".to_string(),
+                "--kuh-external-begin-frame".to_string()
+            ]
+        );
     }
 
     #[test]

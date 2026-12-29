@@ -156,6 +156,7 @@ struct KpDecklink {
     IDeckLinkMutableVideoFrame *frame = nullptr;
     IDeckLinkVideoBuffer *buffer = nullptr; // SDK 16.0: GetBytes liegt am VideoBuffer, nicht am Frame
     IDeckLinkKeyer *keyer = nullptr;        // Keyer der Karte (nur mit Alphakanal)
+    IDeckLinkConfiguration *config = nullptr; // Einstellungen (PsF) gelten, solange sie gehalten wird
     BMDPixelFormat format = bmdFormat8BitYUV;
     int width = 0, height = 0, rowBytes = 0;
     BMDDisplayMode mode = 0;
@@ -256,14 +257,15 @@ extern "C" int kp_dl_device_keying(const char *name_substr, int *ext, int *intl)
     return rc;
 }
 
-extern "C" void *kp_dl_open_keyed(const char *name_substr, uint32_t mode, int width, int height, int keying);
+extern "C" void *kp_dl_open_keyed(const char *name_substr, uint32_t mode, int width, int height, int keying, int psf);
 
 extern "C" void *kp_dl_open(const char *name_substr, uint32_t mode, int width, int height) {
-    return kp_dl_open_keyed(name_substr, mode, width, height, 0);
+    return kp_dl_open_keyed(name_substr, mode, width, height, 0, 0);
 }
 
 // keying: 0 = ohne (YUV), 1 = externer Keyer (Fill und Key auf zwei Buchsen), 2 = interner Keyer
-extern "C" void *kp_dl_open_keyed(const char *name_substr, uint32_t mode, int width, int height, int keying) {
+// psf: progressive Formate bis 30 fps als PsF ausgeben (1) oder ausdrücklich progressiv (0)
+extern "C" void *kp_dl_open_keyed(const char *name_substr, uint32_t mode, int width, int height, int keying, int psf) {
     g_last_error[0] = 0;
     if (!mode) {
         set_err("unsupported video mode (use 1280x720, 1920x1080 or 3840x2160 with 23.98-60 fps)");
@@ -310,6 +312,9 @@ extern "C" void *kp_dl_open_keyed(const char *name_substr, uint32_t mode, int wi
         kp_dl_close(h);
         return nullptr;
     }
+    // PsF gilt, solange die Schnittstelle gehalten wird (nicht in die Desktop-Video-Einstellungen geschrieben)
+    if (h->device->QueryInterface(IID_IDeckLinkConfiguration, (void **)&h->config) == S_OK && h->config)
+        h->config->SetFlag(bmdDeckLinkConfigOutput1080pAsPsF, psf ? true : false);
     if (h->output->EnableVideoOutput(mode, bmdVideoOutputFlagDefault) != S_OK) {
         set_err("EnableVideoOutput failed");
         kp_dl_close(h);
@@ -575,6 +580,8 @@ extern "C" void kp_dl_close(void *handle) {
         h->buffer->Release();
     if (h->frame)
         h->frame->Release();
+    if (h->config)
+        h->config->Release();
     if (h->device)
         h->device->Release();
     delete h;

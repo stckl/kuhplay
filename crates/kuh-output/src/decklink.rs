@@ -60,6 +60,9 @@ pub struct DecklinkConfig {
     pub height: u32,
     /// Framerate (fps; 2997/5994 = 29,97/59,94, siehe fps_frame_interval).
     pub fps: u32,
+    /// Progressive Formate bis 30 fps als PsF ausgeben (Karteneinstellung „1080p als PsF“).
+    /// `false` schaltet PsF ausdrücklich ab, unabhängig von der Einstellung in Desktop Video.
+    pub psf: bool,
 }
 
 impl Default for DecklinkConfig {
@@ -69,6 +72,7 @@ impl Default for DecklinkConfig {
             width: 1920,
             height: 1080,
             fps: 25,
+            psf: false,
         }
     }
 }
@@ -96,6 +100,7 @@ impl DecklinkConfig {
             width: u32_var("KUHPLAY_DECKLINK_WIDTH", 1920),
             height: u32_var("KUHPLAY_DECKLINK_HEIGHT", 1080),
             fps: u32_var("KUHPLAY_DECKLINK_FPS", 25),
+            psf: false,
         };
         let stage =
             std::env::var("KUHPLAY_DECKLINK_STAGE").unwrap_or_else(|_| "Stage 1".to_string());
@@ -325,6 +330,8 @@ pub struct DecklinkStats {
 }
 
 /// Aktive DeckLink-Senke (G6: nur noch nativ über das SDK; Capture nur für Tests).
+// Es gibt nur eine Senke je Ausgang, die Größe der Varianten spielt keine Rolle.
+#[allow(clippy::large_enum_variant)]
 pub enum DecklinkSink {
     /// Native Ausgabe direkt über das Blackmagic SDK (alle Plattformen, G3).
     Native(crate::decklink_native::NativeOutput),
@@ -342,9 +349,9 @@ impl DecklinkSink {
 
     /// Startet die native Senke mit dem Keyer der Karte (Bild mit Alphakanal).
     pub fn start_keyed(config: &DecklinkConfig, keying: Keying) -> ShowResult<Self> {
-        Ok(Self::Native(crate::decklink_native::NativeOutput::open_keyed(
-            config, keying,
-        )?))
+        Ok(Self::Native(
+            crate::decklink_native::NativeOutput::open_keyed(config, keying)?,
+        ))
     }
 
     /// Test-Senke ohne Hardware: zählt Frames.

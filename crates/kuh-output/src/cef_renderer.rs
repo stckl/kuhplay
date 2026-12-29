@@ -420,6 +420,16 @@ pub fn main() {
     // unten in execute_process ab.
     let is_subprocess = std::env::args().any(|a| a.starts_with("--type="));
 
+    // Windows: im eigenen Ordner arbeiten. Mit C:\Windows\System32 als Arbeitsordner (Start über
+    // Dateizuordnung, Aufgabenplanung o. Ä.) bricht CEF auf dem Desktop beim Laden der Seite ab (0x80000003).
+    #[cfg(target_os = "windows")]
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|p| p.to_path_buf()))
+    {
+        let _ = std::env::set_current_dir(dir);
+    }
+
     // macOS: CEF liegt als Framework im Bundle (siehe kuhplay-cef-bundle)
     // und muss vor jedem CEF-Aufruf geladen werden.
     #[cfg(target_os = "macos")]

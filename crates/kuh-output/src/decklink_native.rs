@@ -84,7 +84,10 @@ impl NativeOutput {
 
     /// Öffnet das Gerät mit dem Keyer der Karte (extern: Fill und Key auf zwei Buchsen, intern: über das
     /// Eingangssignal). Kann die Karte das nicht, kommt eine klare Fehlermeldung.
-    pub fn open_keyed(config: &DecklinkConfig, keying: crate::decklink::Keying) -> ShowResult<Self> {
+    pub fn open_keyed(
+        config: &DecklinkConfig,
+        keying: crate::decklink::Keying,
+    ) -> ShowResult<Self> {
         if !available() {
             return Err(ShowError::Engine(
                 "DeckLink driver not found. Install Blackmagic Desktop Video (16.0 or newer)."
@@ -97,13 +100,21 @@ impl NativeOutput {
                 config.width, config.height, config.fps
             ))
         })?;
-        let (inner, device_name) =
-            platform::open(&config.device, mode, config.width, config.height, keying.code())?;
+        let (inner, device_name) = platform::open(config, mode, keying.code())?;
         Ok(Self {
             inner,
             width: config.width,
             height: config.height,
-            uyvy: vec![0u8; (config.width * config.height * if keying == crate::decklink::Keying::None { 2 } else { 4 }) as usize],
+            uyvy: vec![
+                0u8;
+                (config.width
+                    * config.height
+                    * if keying == crate::decklink::Keying::None {
+                        2
+                    } else {
+                        4
+                    }) as usize
+            ],
             keying,
             device_name,
             frames_pushed: 0,
@@ -191,14 +202,8 @@ mod platform {
         com_list().unwrap_or_default()
     }
 
-    pub fn open(device: &str, _mode: u32, width: u32, height: u32, keying: u8) -> ShowResult<(Output, String)> {
-        let config = DecklinkConfig {
-            device: device.to_string(),
-            width,
-            height,
-            fps: 25,
-        };
-        let com = ComDeckLinkOutput::start_keyed(&config, keying)?;
+    pub fn open(config: &DecklinkConfig, _mode: u32, keying: u8) -> ShowResult<(Output, String)> {
+        let com = ComDeckLinkOutput::start_keyed(config, keying)?;
         let name = com.device_name().to_string();
         Ok((Output { com }, name))
     }
@@ -245,7 +250,14 @@ mod platform {
         fn kp_dl_device_name(index: i32, out: *mut c_char, outlen: i32) -> i32;
         fn kp_dl_last_error(out: *mut c_char, outlen: i32) -> i32;
         fn kp_dl_driver_version() -> *const c_char;
-        fn kp_dl_open_keyed(name: *const c_char, mode: u32, width: i32, height: i32, keying: i32) -> *mut c_void;
+        fn kp_dl_open_keyed(
+            name: *const c_char,
+            mode: u32,
+            width: i32,
+            height: i32,
+            keying: i32,
+            psf: i32,
+        ) -> *mut c_void;
         fn kp_dl_device_keying(name: *const c_char, ext: *mut i32, int: *mut i32) -> i32;
 
         fn kp_dl_mode_count(h: *mut c_void) -> i32;
@@ -331,9 +343,18 @@ mod platform {
         (ext != 0, int != 0)
     }
 
-    pub fn open(device: &str, mode: u32, width: u32, height: u32, keying: u8) -> ShowResult<(Output, String)> {
-        let name = CString::new(device).unwrap_or_default();
-        let handle = unsafe { kp_dl_open_keyed(name.as_ptr(), mode, width as i32, height as i32, keying as i32) };
+    pub fn open(config: &DecklinkConfig, mode: u32, keying: u8) -> ShowResult<(Output, String)> {
+        let name = CString::new(config.device.as_str()).unwrap_or_default();
+        let handle = unsafe {
+            kp_dl_open_keyed(
+                name.as_ptr(),
+                mode,
+                config.width as i32,
+                config.height as i32,
+                keying as i32,
+                i32::from(config.psf),
+            )
+        };
         if handle.is_null() {
             return Err(ShowError::Engine(format!(
                 "DeckLink open failed: {}",
@@ -438,13 +459,7 @@ mod platform {
         (false, false)
     }
 
-    pub fn open(
-        _device: &str,
-        _mode: u32,
-        _width: u32,
-        _height: u32,
-        _keying: u8,
-    ) -> ShowResult<(Output, String)> {
+    pub fn open(_config: &DecklinkConfig, _mode: u32, _keying: u8) -> ShowResult<(Output, String)> {
         Err(ShowError::Engine(
             "native DeckLink build missing (compile with --features decklink-sdk)".into(),
         ))

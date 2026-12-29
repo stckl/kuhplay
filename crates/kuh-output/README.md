@@ -51,3 +51,7 @@ fn main() { kuh_output::cef_renderer::main(); }
 
 - 2026-12-26: Crate aus KuhPlay herausgelöst (vorher `src/engine/{webview_backend,frame_shm,decklink*}.rs`,
   `src/bin/kuhplay-cef*.rs`, `src/sync.rs`). KuhPlay leitet die alten Pfade weiter (`kuhplay::engine::decklink` usw.).
+- 2026-12-29: `DecklinkConfig` hat das Feld `psf` (progressive Formate bis 30 fps als PsF ausgeben; `false` schaltet
+  PsF ausdrücklich ab). Wer `DecklinkConfig { … }` von Hand baut, ergänzt `psf: false`. Windows: Die DeckLink-Ausgabe
+  nimmt jetzt die Bildrate aus `DecklinkConfig::fps` (vorher fest 25p); der Renderer arbeitet in seinem eigenen
+  Ordner (mit `C:\Windows\System32` als Arbeitsordner brach CEF auf dem Desktop beim Laden ab).

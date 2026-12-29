@@ -119,6 +119,31 @@ unsafe trait IDeckLinkKeyer: IUnknown {
     fn Disable(&self) -> HRESULT;
 }
 
+/// IDeckLinkConfiguration (DeckLinkAPIConfiguration.idl, SDK 16.0) – Einstellungen des Geräts.
+#[interface("5A68FFD4-1C12-4EDE-A6D2-45451D385FC1")]
+unsafe trait IDeckLinkConfiguration: IUnknown {
+    fn SetFlag(&self, cfgid: u32, value: i32) -> HRESULT;
+    fn GetFlag(&self, cfgid: u32, value: *mut i32) -> HRESULT;
+    fn SetInt(&self, cfgid: u32, value: i64) -> HRESULT;
+    fn GetInt(&self, cfgid: u32, value: *mut i64) -> HRESULT;
+    fn SetFloat(&self, cfgid: u32, value: f64) -> HRESULT;
+    fn GetFloat(&self, cfgid: u32, value: *mut f64) -> HRESULT;
+    fn SetString(&self, cfgid: u32, value: *const u16) -> HRESULT;
+    fn GetString(&self, cfgid: u32, value: *mut BSTR) -> HRESULT;
+    fn SetFlagWithParam(&self, cfgid: u32, param: u64, value: i32) -> HRESULT;
+    fn GetFlagWithParam(&self, cfgid: u32, param: u64, value: *mut i32) -> HRESULT;
+    fn SetIntWithParam(&self, cfgid: u32, param: u64, value: i64) -> HRESULT;
+    fn GetIntWithParam(&self, cfgid: u32, param: u64, value: *mut i64) -> HRESULT;
+    fn SetFloatWithParam(&self, cfgid: u32, param: u64, value: f64) -> HRESULT;
+    fn GetFloatWithParam(&self, cfgid: u32, param: u64, value: *mut f64) -> HRESULT;
+    fn SetStringWithParam(&self, cfgid: u32, param: u64, value: *const u16) -> HRESULT;
+    fn GetStringWithParam(&self, cfgid: u32, param: u64, value: *mut BSTR) -> HRESULT;
+    fn WriteConfigurationToPreferences(&self) -> HRESULT;
+}
+
+/// bmdDeckLinkConfigOutput1080pAsPsF ('pfpr')
+const BMD_CONFIG_OUTPUT_1080P_AS_PSF: u32 = 0x7066_7072;
+
 /// BMDDeckLinkSupportsInternalKeying ('keyi') / ExternalKeying ('keye')
 const BMD_SUPPORTS_INTERNAL_KEYING: u32 = 0x6B65_7969;
 const BMD_SUPPORTS_EXTERNAL_KEYING: u32 = 0x6B65_7965;
@@ -430,6 +455,8 @@ pub struct ComDeckLinkOutput {
     output: IDeckLinkOutput,
     /// Keyer der Karte, wenn mit Alphakanal ausgegeben wird
     keyer: Option<IDeckLinkKeyer>,
+    /// Einstellungen der Karte (PsF): gelten nur, solange die Schnittstelle gehalten wird
+    _config: Option<IDeckLinkConfiguration>,
     /// BMD_FORMAT_8BIT_YUV oder (mit Keyer) BMD_FORMAT_8BIT_BGRA
     format: u32,
     frame: IDeckLinkMutableVideoFrame,
@@ -539,8 +566,17 @@ impl ComDeckLinkOutput {
             .cast()
             .map_err(|e| ShowError::Engine(format!("decklink COM: kein IDeckLinkOutput: {e}")))?;
 
-        let format = if keying == 0 { BMD_FORMAT_8BIT_YUV } else { BMD_FORMAT_8BIT_BGRA };
+        let format = if keying == 0 {
+            BMD_FORMAT_8BIT_YUV
+        } else {
+            BMD_FORMAT_8BIT_BGRA
+        };
         unsafe {
+            // PsF gilt, solange die Schnittstelle gehalten wird (nicht in die Desktop-Video-Einstellungen geschrieben)
+            let dl_config = dev.cast::<IDeckLinkConfiguration>().ok();
+            if let Some(cfg) = &dl_config {
+                let _ = cfg.SetFlag(BMD_CONFIG_OUTPUT_1080P_AS_PSF, i32::from(config.psf));
+            }
             output
                 .EnableVideoOutput(mode, 0)
                 .ok()
@@ -552,7 +588,11 @@ impl ComDeckLinkOutput {
                     .cast()
                     .map_err(|_| ShowError::Engine("diese Karte hat keinen Keyer".into()))?;
                 keyer.Enable(i32::from(keying == 1)).ok().map_err(|_| {
-                    ShowError::Engine(if keying == 1 { "externer Keyer wird von dieser Karte nicht unterstützt".into() } else { "interner Keyer wird von dieser Karte nicht unterstützt".into() })
+                    ShowError::Engine(if keying == 1 {
+                        "externer Keyer wird von dieser Karte nicht unterstützt".into()
+                    } else {
+                        "interner Keyer wird von dieser Karte nicht unterstützt".into()
+                    })
                 })?;
                 let _ = keyer.SetLevel(255);
                 Some(keyer)
@@ -578,6 +618,7 @@ impl ComDeckLinkOutput {
             Ok(Self {
                 output,
                 keyer,
+                _config: dl_config,
                 format,
                 frame,
                 buffer,
@@ -748,7 +789,12 @@ impl ComDeckLinkOutput {
                     .CreateVideoFrame(
                         self.width as i32,
                         self.height as i32,
-                        self.width as i32 * if self.format == BMD_FORMAT_8BIT_YUV { 2 } else { 4 },
+                        self.width as i32
+                            * if self.format == BMD_FORMAT_8BIT_YUV {
+                                2
+                            } else {
+                                4
+                            },
                         self.format,
                         0,
                         &mut frame,
